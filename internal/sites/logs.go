@@ -255,14 +255,18 @@ func (f *hostFile) line(text string) {
 	}
 }
 
-// hostLogs legge gli ultimi luDays giorni dei log liveupdate-host di tutte le installazioni.
-func (s *Scanner) hostLogs(installs []string, seen map[string]bool) map[string]hostRun {
+// hostLogs legge gli ultimi luDays giorni dei log liveupdate-host di tutte le installazioni, e
+// comunque l'ultimo di ognuna: un manager fermo da tempo dice ancora quale framework aggiorna.
+// Restituisce anche i repository dei master e manager della macchina.
+func (s *Scanner) hostLogs(installs []string, seen map[string]bool) (map[string]hostRun, []string) {
 	result := map[string]hostRun{}
+	repos := map[string]bool{}
 	since := time.Now().AddDate(0, 0, -luDays).Format("2006-01-02")
 	for _, dir := range installs {
 		files, _ := filepath.Glob(filepath.Join(dir, "writable", "logs", "liveupdate-host-2*.log"))
-		for _, path := range files {
-			if strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "liveupdate-host-"), ".log") < since {
+		sort.Strings(files)
+		for i, path := range files {
+			if i < len(files)-1 && strings.TrimSuffix(strings.TrimPrefix(filepath.Base(path), "liveupdate-host-"), ".log") < since {
 				continue
 			}
 			seen[path] = true
@@ -274,6 +278,9 @@ func (s *Scanner) hostLogs(installs []string, seen map[string]bool) map[string]h
 			if reset, _ := follow(path, &f.offset, f.line); reset {
 				*f = hostFile{hosts: map[string]hostRun{}}
 				follow(path, &f.offset, f.line)
+			}
+			if f.repository != "" {
+				repos[f.repository] = true
 			}
 			for host, run := range f.hosts {
 				if old, ok := result[host]; !ok || run.last.Time.After(old.last.Time) {
@@ -287,5 +294,9 @@ func (s *Scanner) hostLogs(installs []string, seen map[string]bool) map[string]h
 			delete(s.hosts, path)
 		}
 	}
-	return result
+	list := make([]string, 0, len(repos))
+	for repo := range repos {
+		list = append(list, repo)
+	}
+	return result, list
 }

@@ -86,7 +86,7 @@ func (s *Scanner) Scan(version string, set Settings) *report.Sites {
 
 	// I master e i manager scrivono liveupdate-host-*.log con l'esito di ogni host e il
 	// repository del framework: servono per gli host il cui .liveupdate non lo dice (Busstop).
-	hostRuns := s.hostLogs(installs, seen)
+	hostRuns, managed := s.hostLogs(installs, seen)
 	r.BackupRoots = backupRoots(installs)
 	for i := range r.Hosts {
 		site := &r.Hosts[i]
@@ -101,6 +101,11 @@ func (s *Scanner) Scan(version string, set Settings) *report.Sites {
 				if lu.Last == nil || h.last.Time.After(lu.Last.Time) {
 					lu.Last = &h.last
 				}
+			}
+			// Busstop: il .liveupdate dell'installazione ha solo status=1, il framework è quello
+			// del manager. Con un solo manager sulla macchina, è il suo.
+			if lu.Repository == "" && len(managed) == 1 {
+				lu.Repository = managed[0]
 			}
 			lu.Project = project(lu.Repository)
 		}
