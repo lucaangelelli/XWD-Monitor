@@ -28,6 +28,7 @@ type settingDef struct {
 var settingDefs = map[string]settingDef{
 	"backup_hours":        {"general", "26", intBetween(1, 24*14)},
 	"maintenance_minutes": {"general", "30", intBetween(5, 24*60)},
+	"liveupdate_days":     {"general", "8", intBetween(1, 60)}, // 8: anche i giri settimanali (BS1 venerdì e sabato)
 	"root":                {"machine", "", absPath},
 	"monitor":             {"host", "1", oneOf("0", "1")},
 }
@@ -66,6 +67,7 @@ type machineSettings struct {
 	Ignore             []string `json:"ignore"` // host con monitor = 0
 	BackupHours        int      `json:"backup_hours"`
 	MaintenanceMinutes int      `json:"maintenance_minutes"`
+	LiveUpdateDays     int      `json:"liveupdate_days"` // giro di master e manager più vecchio di così
 }
 
 func (h *Hub) machineSettings(machineID int64) (*machineSettings, error) {
@@ -76,12 +78,15 @@ func (h *Hub) machineSettings(machineID int64) (*machineSettings, error) {
 	ms := &machineSettings{Ignore: []string{}}
 	ms.BackupHours, _ = strconv.Atoi(settingDefs["backup_hours"].def)
 	ms.MaintenanceMinutes, _ = strconv.Atoi(settingDefs["maintenance_minutes"].def)
+	ms.LiveUpdateDays, _ = strconv.Atoi(settingDefs["liveupdate_days"].def)
 	for _, v := range list {
 		switch v.Key {
 		case "backup_hours":
 			ms.BackupHours, _ = strconv.Atoi(v.Value)
 		case "maintenance_minutes":
 			ms.MaintenanceMinutes, _ = strconv.Atoi(v.Value)
+		case "liveupdate_days":
+			ms.LiveUpdateDays, _ = strconv.Atoi(v.Value)
 		case "root":
 			ms.Root = v.Value
 		case "monitor":
@@ -172,7 +177,8 @@ func (h *Hub) handleGeneralSettings(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "errore interno", http.StatusInternalServerError)
 		return
 	}
-	writeJSON(w, map[string]any{"backup_hours": ms.BackupHours, "maintenance_minutes": ms.MaintenanceMinutes, "history": history})
+	writeJSON(w, map[string]any{"backup_hours": ms.BackupHours, "maintenance_minutes": ms.MaintenanceMinutes,
+		"liveupdate_days": ms.LiveUpdateDays, "history": history})
 }
 
 type settingRequest struct {
@@ -257,7 +263,8 @@ const kindSite = "site:"
 func siteKind(host, what string) string { return kindSite + host + ":" + what }
 
 // evaluateSites controlla le installazioni: LiveUpdate bloccato e backup vecchio sono critici;
-// LiveUpdate non riuscito, manutenzione lunga e errori CRITICAL di oggi sono "attenzione".
+// LiveUpdate non riuscito, giro del master o manager fermo o interrotto, manutenzione lunga e
+// errori CRITICAL di oggi sono "attenzione".
 // Gli host ignorati, spariti o senza CodeIgniter non hanno avvisi.
 func (h *Hub) evaluateSites(m *Machine, s *report.Sites, ms *machineSettings, now time.Time) {
 	watched := map[string]bool{}
@@ -285,6 +292,20 @@ func (h *Hub) evaluateSites(m *Machine, s *report.Sites, ms *machineSettings, no
 				h.setAlert(m, kind, Warning, fmt.Sprintf("%s: LiveUpdate non riuscito alle %s", name, clock(lu.Last.Time)), now)
 			} else if lu.Last != nil {
 				h.clearAlert(m, kind, fmt.Sprintf("%s: LiveUpdate di nuovo regolare (%s alle %s)", name, lu.Last.Result, clock(lu.Last.Time)), now)
+			}
+		}
+
+		// Giro del master o manager: se non parte più, nessuna installazione si aggiorna.
+		if run := site.Manager; run != nil {
+			kind := siteKind(name, "lu-host")
+			switch {
+			case now.Sub(run.Started) > time.Duration(ms.LiveUpdateDays)*24*time.Hour:
+				h.setAlert(m, kind, Warning, fmt.Sprintf("%s: il LiveUpdate delle installazioni non parte dal %s", name,
+					run.Started.In(time.Local).Format("02/01 alle 15:04")), now)
+			case run.Result == "aborted":
+				h.setAlert(m, kind, Warning, fmt.Sprintf("%s: LiveUpdate delle installazioni interrotto alle %s (%s)", name, clock(run.Started), run.Message), now)
+			default:
+				h.clearAlert(m, kind, fmt.Sprintf("%s: LiveUpdate delle installazioni di nuovo regolare (giro delle %s)", name, clock(run.Started)), now)
 			}
 		}
 

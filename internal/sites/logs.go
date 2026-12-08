@@ -233,6 +233,7 @@ type hostFile struct {
 	offset             int64
 	repository, branch string
 	hosts              map[string]hostRun
+	run                *report.Manager // ultimo giro del file
 }
 
 func (f *hostFile) line(text string) {
@@ -241,6 +242,26 @@ func (f *hostFile) line(text string) {
 		return
 	}
 	msg := m[2]
+	switch {
+	case strings.HasPrefix(msg, "Starting LiveUpdate Host"):
+		if t, ok := localTime(m[1]); ok {
+			f.run = &report.Manager{Started: t, Result: "running"}
+		}
+		return
+	case f.run == nil:
+	case strings.HasPrefix(msg, "Stopping LiveUpdate Host"):
+		f.run.Result = "done"
+		if strings.HasSuffix(msg, "with errors") {
+			f.run.Result = "errors"
+		}
+		return
+	case strings.HasSuffix(msg, "installations not updated"):
+		f.run.Result, f.run.Message = "aborted", trim(msg, maxMessage)
+		return
+	case strings.HasPrefix(msg, "Installations : "):
+		f.run.Installations, _ = strconv.Atoi(strings.TrimPrefix(msg, "Installations : "))
+		return
+	}
 	if fm := luFrame.FindStringSubmatch(msg); fm != nil {
 		f.repository, f.branch = repoName(fm[1]), fm[2]
 		return
@@ -258,8 +279,9 @@ func (f *hostFile) line(text string) {
 // hostLogs legge gli ultimi luDays giorni dei log liveupdate-host di tutte le installazioni, e
 // comunque l'ultimo di ognuna: un manager fermo da tempo dice ancora quale framework aggiorna.
 // Restituisce anche i repository dei master e manager della macchina.
-func (s *Scanner) hostLogs(installs []string, seen map[string]bool) (map[string]hostRun, []string) {
+func (s *Scanner) hostLogs(installs []string, seen map[string]bool) (map[string]hostRun, []string, map[string]*report.Manager) {
 	result := map[string]hostRun{}
+	managers := map[string]*report.Manager{}
 	repos := map[string]bool{}
 	since := time.Now().AddDate(0, 0, -luDays).Format("2006-01-02")
 	for _, dir := range installs {
@@ -282,6 +304,12 @@ func (s *Scanner) hostLogs(installs []string, seen map[string]bool) (map[string]
 			if f.repository != "" {
 				repos[f.repository] = true
 			}
+			// I file sono in ordine di data: resta il giro dell'ultimo.
+			if f.run != nil {
+				run := *f.run
+				run.Repository = f.repository
+				managers[filepath.Base(dir)] = &run
+			}
 			for host, run := range f.hosts {
 				if old, ok := result[host]; !ok || run.last.Time.After(old.last.Time) {
 					result[host] = run
@@ -298,5 +326,5 @@ func (s *Scanner) hostLogs(installs []string, seen map[string]bool) (map[string]
 	for repo := range repos {
 		list = append(list, repo)
 	}
-	return result, list
+	return result, list, managers
 }

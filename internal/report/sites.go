@@ -24,6 +24,7 @@ type Site struct {
 	CodeIgniter bool        `json:"codeigniter"`
 	Maintenance *time.Time  `json:"maintenance,omitempty"` // in manutenzione da (writable/maintenance)
 	LiveUpdate  *LiveUpdate `json:"liveupdate,omitempty"`  // solo se c'è .liveupdate
+	Manager     *Manager    `json:"manager,omitempty"`     // solo per master e manager
 	Logs        []LogDay    `json:"logs,omitempty"`        // oggi e ieri
 	Backup      *Backup     `json:"backup,omitempty"`
 	Errors      []string    `json:"errors,omitempty"` // cose che non è stato possibile leggere
@@ -43,6 +44,16 @@ type LiveUpdate struct {
 	Last         *Run       `json:"last,omitempty"`    // ultimo esito, anche skip
 	Runs         []Run      `json:"runs,omitempty"`    // ultimi esiti diversi da skip, dal più recente
 	Updated      *time.Time `json:"updated,omitempty"` // ultimo "done"
+}
+
+// Manager è l'ultimo giro del LiveUpdate di un master (XWD2) o manager (Busstop), dal suo
+// liveupdate-host-*.log più recente: è il giro che aggiorna le altre installazioni.
+type Manager struct {
+	Repository    string    `json:"repository,omitempty"`
+	Started       time.Time `json:"started"`
+	Result        string    `json:"result"`            // done, errors, aborted, running
+	Message       string    `json:"message,omitempty"` // motivo dell'interruzione
+	Installations int       `json:"installations"`
 }
 
 // Run è un'esecuzione del LiveUpdate: done, skip, disabled, locked, blocked, error, unknown.

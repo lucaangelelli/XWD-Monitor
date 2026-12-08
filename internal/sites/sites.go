@@ -86,13 +86,14 @@ func (s *Scanner) Scan(version string, set Settings) *report.Sites {
 
 	// I master e i manager scrivono liveupdate-host-*.log con l'esito di ogni host e il
 	// repository del framework: servono per gli host il cui .liveupdate non lo dice (Busstop).
-	hostRuns, managed := s.hostLogs(installs, seen)
+	hostRuns, managed, managers := s.hostLogs(installs, seen)
 	r.BackupRoots = backupRoots(installs)
 	for i := range r.Hosts {
 		site := &r.Hosts[i]
 		if !site.CodeIgniter {
 			continue
 		}
+		site.Manager = managers[site.Name]
 		if lu := site.LiveUpdate; lu != nil {
 			if h, ok := hostRuns[site.Name]; ok {
 				if lu.Repository == "" {
