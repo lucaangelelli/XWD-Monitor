@@ -1,0 +1,36 @@
+# Hub di xwdmonitor (Linux, systemd). Copiare in /etc/systemd/system/.
+# Gira con l'utente dedicato xwdmonitor, senza privilegi: legge /etc/xwdmonitor/hub.json e
+# scrive solo in /var/lib/xwdmonitor.
+[Unit]
+Description=xwdmonitor hub (Heartbeat)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/xwdmonitor hub run -config /etc/xwdmonitor/hub.json
+User=xwdmonitor
+Group=xwdmonitor
+Restart=always
+RestartSec=5
+StateDirectory=xwdmonitor
+StateDirectoryMode=0700
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+MemoryMax=256M
+
+[Install]
+WantedBy=multi-user.target

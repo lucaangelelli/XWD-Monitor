@@ -1,0 +1,218 @@
+#!/bin/sh
+# Installer dell'agent di xwdmonitor (Heartbeat).
+# Modello: build.sh lo completa con versione e impronte dei binari e lo pubblica nella release,
+# quindi si usa sempre quello della release, mai questo file del repository.
+#
+# Nuova macchina (la riga completa la stampa `xwdmonitor hub add-machine NOME` sull'hub):
+#   curl -fsSL https://github.com/@REPO@/releases/latest/download/install.sh | sudo sh -s -- \
+#     --hub https://HUB:8443 --fingerprint IMPRONTA --token TOKEN
+# Aggiornamento di una macchina già installata (tiene la sua config):
+#   curl -fsSL https://github.com/@REPO@/releases/latest/download/install.sh | sudo sh
+set -eu
+
+VERSION='@VERSION@'
+DOWNLOAD="https://github.com/@REPO@/releases/download/v$VERSION"
+
+fail() {
+	echo "xwdmonitor: $*" >&2
+	exit 1
+}
+
+hub=
+fingerprint=
+token=
+while [ $# -gt 0 ]; do
+	[ $# -ge 2 ] || fail "manca il valore di $1"
+	case "$1" in
+	--hub) hub=$2 ;;
+	--fingerprint) fingerprint=$2 ;;
+	--token) token=$2 ;;
+	*) fail "opzione sconosciuta: $1" ;;
+	esac
+	shift 2
+done
+case "$hub" in
+*[!A-Za-z0-9.:/_-]*) fail "indirizzo dell'hub non valido" ;;
+esac
+case "$fingerprint" in
+*[!0-9a-f]*) fail "impronta non valida" ;;
+esac
+case "$token" in
+*[!A-Za-z0-9_-]*) fail "token non valido" ;;
+esac
+if [ -n "$hub$fingerprint$token" ] && { [ -z "$hub" ] || [ -z "$fingerprint" ] || [ -z "$token" ]; }; then
+	fail "per una nuova macchina servono --hub, --fingerprint e --token"
+fi
+
+[ "$(id -u)" = 0 ] || fail "serve root: ... | sudo sh -s -- ..."
+
+case "$(uname -s)" in
+Linux) os=linux ;;
+Darwin) os=darwin ;;
+*) fail "sistema non supportato: $(uname -s)" ;;
+esac
+case "$(uname -m)" in
+x86_64 | amd64) arch=amd64 ;;
+aarch64 | arm64) arch=arm64 ;;
+*) fail "architettura non supportata: $(uname -m)" ;;
+esac
+# Un terminale in Rosetta dice x86_64 anche su Apple Silicon.
+if [ "$os" = darwin ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+	arch=arm64
+fi
+
+case "$os-$arch" in
+@SUMS@
+*) fail "nessun binario per $os-$arch" ;;
+esac
+
+sha256() {
+	(sha256sum "$1" 2>/dev/null || shasum -a 256 "$1") | cut -c1-64
+}
+
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+echo "Scarico xwdmonitor $VERSION ($os-$arch)"
+curl -fsSL "$DOWNLOAD/xwdmonitor-$os-$arch" -o "$tmp/xwdmonitor" || fail "download non riuscito"
+[ "$(sha256 "$tmp/xwdmonitor")" = "$sum" ] || fail "il binario scaricato non corrisponde all'impronta attesa"
+mkdir -p /usr/local/bin
+install -m 755 "$tmp/xwdmonitor" /usr/local/bin/xwdmonitor
+if command -v restorecon >/dev/null 2>&1; then
+	restorecon /usr/local/bin/xwdmonitor || true
+fi
+
+# Utente di sistema senza shell e senza privilegi.
+if [ "$os" = linux ]; then
+	user=xwdmonitor
+	if ! id "$user" >/dev/null 2>&1; then
+		nologin=$(command -v nologin || echo /sbin/nologin)
+		useradd --system --user-group --no-create-home --home-dir / --shell "$nologin" "$user"
+	fi
+else
+	user=_xwdmonitor
+	if ! id "$user" >/dev/null 2>&1; then
+		used=$( (dscl . -list /Users UniqueID; dscl . -list /Groups PrimaryGroupID) | awk '{print $2}')
+		uid=300
+		while echo "$used" | grep -qx "$uid"; do
+			uid=$((uid + 1))
+		done
+		dscl . -create "/Groups/$user"
+		dscl . -create "/Groups/$user" PrimaryGroupID "$uid"
+		dscl . -create "/Groups/$user" RealName "xwdmonitor"
+		dscl . -create "/Users/$user"
+		dscl . -create "/Users/$user" UniqueID "$uid"
+		dscl . -create "/Users/$user" PrimaryGroupID "$uid"
+		dscl . -create "/Users/$user" RealName "xwdmonitor"
+		dscl . -create "/Users/$user" UserShell /usr/bin/false
+		dscl . -create "/Users/$user" NFSHomeDirectory /var/empty
+		dscl . -create "/Users/$user" Password '*'
+		dscl . -create "/Users/$user" IsHidden 1
+	fi
+fi
+group=$(id -gn "$user")
+
+config=/etc/xwdmonitor/agent.json
+mkdir -p /etc/xwdmonitor
+if [ -n "$token" ]; then
+	cat >"$config" <<EOF
+{
+  "hub": "$hub",
+  "fingerprint": "$fingerprint",
+  "token": "$token"
+}
+EOF
+	chown "root:$group" "$config"
+	chmod 640 "$config"
+elif [ ! -f "$config" ]; then
+	fail "questa macchina non ha ancora l'agent: la riga per installarlo la stampa 'xwdmonitor hub add-machine NOME' sull'hub"
+fi
+
+echo "Provo il collegamento con l'hub"
+/usr/local/bin/xwdmonitor agent -once -config "$config" || fail "l'hub non risponde o non accetta il token (porta 8443 raggiungibile?)"
+
+if [ "$os" = linux ]; then
+	# Solo lettura: legge lo stato della macchina e lo invia all'hub, non apre porte.
+	cat >/etc/systemd/system/xwdmonitor-agent.service <<'EOF'
+[Unit]
+Description=xwdmonitor agent (Heartbeat)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/xwdmonitor agent -config /etc/xwdmonitor/agent.json
+User=xwdmonitor
+Group=xwdmonitor
+Restart=always
+RestartSec=10
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	systemctl daemon-reload
+	# Sulla macchina dell'hub anche l'hub passa al binario nuovo, prima dell'agent.
+	if systemctl is-active --quiet xwdmonitor-hub; then
+		systemctl restart xwdmonitor-hub
+	fi
+	systemctl enable --quiet xwdmonitor-agent
+	systemctl restart xwdmonitor-agent
+else
+	label=it.xwebdesign.xwdmonitor.agent
+	plist=/Library/LaunchDaemons/$label.plist
+	if launchctl print "system/$label" >/dev/null 2>&1; then
+		launchctl bootout "system/$label" || true
+		sleep 2
+	fi
+	cat >"$plist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>it.xwebdesign.xwdmonitor.agent</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/xwdmonitor</string>
+		<string>agent</string>
+		<string>-config</string>
+		<string>/etc/xwdmonitor/agent.json</string>
+	</array>
+	<key>UserName</key>
+	<string>_xwdmonitor</string>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>ThrottleInterval</key>
+	<integer>10</integer>
+	<key>StandardOutPath</key>
+	<string>/var/log/xwdmonitor-agent.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/log/xwdmonitor-agent.log</string>
+</dict>
+</plist>
+EOF
+	chown root:wheel "$plist"
+	chmod 644 "$plist"
+	touch /var/log/xwdmonitor-agent.log
+	chown "$user:$group" /var/log/xwdmonitor-agent.log
+	launchctl bootstrap system "$plist"
+fi
+
+echo "Agent di xwdmonitor $VERSION attivo su $(hostname)."

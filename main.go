@@ -1,0 +1,53 @@
+// xwdmonitor: agent e hub del sistema di monitoraggio Heartbeat.
+package main
+
+import (
+	"encoding/json"
+	"fmt"
+	"log"
+	"os"
+
+	"xwdmonitor/internal/agent"
+	"xwdmonitor/internal/hub"
+	"xwdmonitor/internal/metrics"
+)
+
+// version è impostata da build.sh con -ldflags.
+var version = "dev"
+
+const usage = `uso: xwdmonitor <comando>
+
+comandi:
+  agent [-config file] [-once]   invia lo stato della macchina all'hub
+  hub <comando>                  hub centrale (xwdmonitor hub help)
+  report                         stampa lo stato della macchina senza inviarlo
+  version                        stampa la versione`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+	var err error
+	switch os.Args[1] {
+	case "agent":
+		err = agent.Main(os.Args[2:], version)
+	case "hub":
+		err = hub.Main(os.Args[2:], version)
+	case "report":
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		err = enc.Encode(metrics.Collect(version))
+	case "version":
+		fmt.Println("xwdmonitor", version)
+	case "-h", "help":
+		fmt.Println(usage)
+	default:
+		fmt.Fprintln(os.Stderr, usage)
+		os.Exit(2)
+	}
+	if err != nil {
+		log.SetFlags(0)
+		log.Fatal("xwdmonitor: ", err)
+	}
+}
