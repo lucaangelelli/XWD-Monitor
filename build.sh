@@ -22,7 +22,7 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
 done
 awk -v repo="$repo" -v version="$version" -v sums="$sums" '
 	/^@SUMS@$/ { printf "%s", sums; next }
-	{ gsub("lucaangelelli/XWD-Monitor", repo); gsub("@VERSION@", version); print }
+	{ gsub("@REPO@", repo); gsub("@VERSION@", version); print }
 ' install.sh > build/install.sh
 sh -n build/install.sh
 echo build/install.sh
