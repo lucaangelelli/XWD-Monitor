@@ -31,6 +31,7 @@ var settingDefs = map[string]settingDef{
 	"liveupdate_days":     {"general", "8", intBetween(1, 60)}, // 8: anche i giri settimanali (BS1 venerdì e sabato)
 	"root":                {"machine", "", absPath},
 	"monitor":             {"host", "1", oneOf("0", "1")},
+	"logs_read":           {"host", "", timestamp}, // errori di CodeIgniter letti fino a quest'ora
 }
 
 func intBetween(lo, hi int) func(string) error {
@@ -50,6 +51,13 @@ func absPath(v string) error {
 	return nil
 }
 
+func timestamp(v string) error {
+	if _, err := time.Parse(time.RFC3339, v); err != nil {
+		return errors.New("serve un'ora in formato RFC 3339")
+	}
+	return nil
+}
+
 func oneOf(values ...string) func(string) error {
 	return func(v string) error {
 		for _, ok := range values {
@@ -63,11 +71,12 @@ func oneOf(values ...string) func(string) error {
 
 // machineSettings sono le impostazioni effettive per una macchina.
 type machineSettings struct {
-	Root               string   `json:"root"`   // vuota = la cerca l'agent
-	Ignore             []string `json:"ignore"` // host con monitor = 0
-	BackupHours        int      `json:"backup_hours"`
-	MaintenanceMinutes int      `json:"maintenance_minutes"`
-	LiveUpdateDays     int      `json:"liveupdate_days"` // giro di master e manager più vecchio di così
+	Root               string               `json:"root"`   // vuota = la cerca l'agent
+	Ignore             []string             `json:"ignore"` // host con monitor = 0
+	BackupHours        int                  `json:"backup_hours"`
+	MaintenanceMinutes int                  `json:"maintenance_minutes"`
+	LiveUpdateDays     int                  `json:"liveupdate_days"` // giro di master e manager più vecchio di così
+	LogsRead           map[string]time.Time `json:"logs_read"`       // host → errori letti fino a quest'ora
 }
 
 func (h *Hub) machineSettings(machineID int64) (*machineSettings, error) {
@@ -75,7 +84,7 @@ func (h *Hub) machineSettings(machineID int64) (*machineSettings, error) {
 	if err != nil {
 		return nil, err
 	}
-	ms := &machineSettings{Ignore: []string{}}
+	ms := &machineSettings{Ignore: []string{}, LogsRead: map[string]time.Time{}}
 	ms.BackupHours, _ = strconv.Atoi(settingDefs["backup_hours"].def)
 	ms.MaintenanceMinutes, _ = strconv.Atoi(settingDefs["maintenance_minutes"].def)
 	ms.LiveUpdateDays, _ = strconv.Atoi(settingDefs["liveupdate_days"].def)
@@ -92,6 +101,10 @@ func (h *Hub) machineSettings(machineID int64) (*machineSettings, error) {
 		case "monitor":
 			if v.Value == "0" {
 				ms.Ignore = append(ms.Ignore, v.Host)
+			}
+		case "logs_read":
+			if t, err := time.Parse(time.RFC3339, v.Value); err == nil {
+				ms.LogsRead[v.Host] = t
 			}
 		}
 	}
@@ -251,6 +264,10 @@ func (h *Hub) handleSetSetting(w http.ResponseWriter, r *http.Request) {
 		if req.Key == "monitor" && req.Value != nil && m != nil {
 			h.quietSiteAlerts(m, func(host string) bool { return host == req.Host }, time.Now().UTC())
 		}
+		// Errori segnati come letti: l'avviso si chiude subito se non ce ne sono di nuovi.
+		if req.Key == "logs_read" && m != nil {
+			h.reevaluateSites(m)
+		}
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -330,12 +347,14 @@ func (h *Hub) evaluateSites(m *Machine, s *report.Sites, ms *machineSettings, no
 		}
 
 		// Errori CRITICAL di CodeIgniter: al massimo una notifica al giorno per host. L'avviso
-		// resta aperto finché ci sono errori nel log di oggi e si chiude senza notifica.
+		// resta aperto finché ci sono errori nel log di oggi e si chiude senza notifica; dopo
+		// "Segna come letti" contano solo gli errori arrivati dopo.
 		kind = siteKind(name, "ci-critical")
 		critical := 0
+		read, hasRead := ms.LogsRead[name]
 		for _, day := range site.Logs {
 			if day.Date == s.Today {
-				critical = day.Critical
+				critical, _ = unread(day, read)
 			}
 		}
 		if critical > 0 {
@@ -343,12 +362,55 @@ func (h *Hub) evaluateSites(m *Machine, s *report.Sites, ms *machineSettings, no
 			if critical > 1 {
 				text = fmt.Sprintf("%d errori CRITICAL", critical)
 			}
+			if hasRead {
+				text += " nuovi"
+				if critical == 1 {
+					text = "1 errore CRITICAL nuovo"
+				}
+			}
 			h.setAlert(m, kind, Warning, fmt.Sprintf("%s: %s oggi nel log di CodeIgniter", name, text), now)
 		} else {
 			h.quietAlert(m, kind, now)
 		}
 	}
 	h.quietSiteAlerts(m, func(host string) bool { return !watched[host] }, now)
+}
+
+// unread conta gli errori di un giorno arrivati dopo read: i gruppi visti di nuovo dopo
+// quell'ora contano per intero. Senza read contano tutti.
+func unread(day report.LogDay, read time.Time) (critical, errs int) {
+	if read.IsZero() {
+		return day.Critical, day.Error
+	}
+	for _, g := range day.Groups {
+		if !g.Last.After(read) {
+			continue
+		}
+		if g.Level == "critical" {
+			critical += g.Count
+		} else {
+			errs += g.Count
+		}
+	}
+	return critical, errs
+}
+
+// reevaluateSites rifà i controlli sull'ultimo stato ricevuto, dopo un cambio dall'app.
+func (h *Hub) reevaluateSites(m *Machine) {
+	data, err := h.store.Sites(m.ID)
+	if err != nil || data == nil {
+		return
+	}
+	var s report.Sites
+	if json.Unmarshal(data, &s) != nil {
+		return
+	}
+	ms, err := h.machineSettings(m.ID)
+	if err != nil {
+		log.Printf("impostazioni di %s: %v", m.Name, err)
+		return
+	}
+	h.evaluateSites(m, &s, ms, time.Now().UTC())
 }
 
 // quietSiteAlerts chiude senza notifica gli avvisi degli host scelti da match.
