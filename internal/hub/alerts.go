@@ -82,8 +82,9 @@ func (h *Hub) setAlert(m *Machine, kind string, level Level, message string, now
 	}
 }
 
-// clearAlert chiude l'avviso aperto di quel tipo, se c'è, e notifica la risoluzione.
-func (h *Hub) clearAlert(m *Machine, kind string, now time.Time) {
+// clearAlert chiude l'avviso aperto di quel tipo, se c'è, e notifica la risoluzione con lo stato
+// attuale (status): l'avviso nello storico tiene il testo del problema.
+func (h *Hub) clearAlert(m *Machine, kind, status string, now time.Time) {
 	open, err := h.store.OpenAlert(m.ID, kind)
 	if err != nil || open == nil {
 		if err != nil {
@@ -95,35 +96,37 @@ func (h *Hub) clearAlert(m *Machine, kind string, now time.Time) {
 		log.Printf("avvisi: %v", err)
 		return
 	}
-	h.notify.Notify(Event{MachineID: m.ID, Machine: m.Name, Kind: kind, Level: open.Level, Message: open.Message, Resolved: true, Time: now})
+	h.notify.Notify(Event{MachineID: m.ID, Machine: m.Name, Kind: kind, Level: open.Level, Message: status, Resolved: true, Time: now})
 }
 
 // evaluate confronta il report appena arrivato con le soglie.
 func (h *Hub) evaluate(m *Machine, r *report.Report, now time.Time) {
 	t := h.cfg.Thresholds
-	h.clearAlert(m, kindSilent, now)
+	h.clearAlert(m, kindSilent, "La macchina ha ripreso a inviare i report", now)
 
-	// Dischi
+	// Dischi. Solo il disco principale (/) diventa critico: se si riempie si fermano database e
+	// servizi. Le altre partizioni (/boot, EFI, volumi) arrivano al massimo ad "attenzione".
 	seen := map[string]bool{}
 	for _, d := range r.Disks {
 		kind := kindDisk + d.Mount
 		seen[kind] = true
 		pct := d.UsedPercent()
-		msg := fmt.Sprintf("Disco %s pieno al %.0f%% (liberi %s)", d.Mount, pct, bytesText(d.Free))
+		name := diskName(d.Mount)
+		msg := fmt.Sprintf("%s al %.0f%% (liberi %s)", name, pct, bytesText(d.Free))
 		switch {
-		case pct >= t.DiskCritical:
+		case pct >= t.DiskCritical && d.Mount == "/":
 			h.setAlert(m, kind, Critical, msg, now)
 		case pct >= t.DiskWarning:
 			h.setAlert(m, kind, Warning, msg, now)
 		default:
-			h.clearAlert(m, kind, now)
+			h.clearAlert(m, kind, fmt.Sprintf("%s di nuovo al %.0f%% (liberi %s)", name, pct, bytesText(d.Free)), now)
 		}
 	}
 	// Dischi che non compaiono più nel report (smontati): i loro avvisi si chiudono.
 	if open, err := h.store.OpenAlerts(m.ID); err == nil {
 		for _, a := range open {
-			if strings.HasPrefix(a.Kind, kindDisk) && !seen[a.Kind] {
-				h.clearAlert(m, a.Kind, now)
+			if mount, ok := strings.CutPrefix(a.Kind, kindDisk); ok && !seen[a.Kind] {
+				h.clearAlert(m, a.Kind, diskName(mount)+" non più presente", now)
 			}
 		}
 	}
@@ -142,13 +145,13 @@ func (h *Hub) evaluate(m *Machine, r *report.Report, now time.Time) {
 	case memHigh && enough:
 		h.setAlert(m, kindMemory, Warning, fmt.Sprintf("Memoria usata oltre il %.0f%% da %d minuti", t.Memory, t.SustainedMinutes), now)
 	case r.Memory.UsedPercent() < t.Memory:
-		h.clearAlert(m, kindMemory, now)
+		h.clearAlert(m, kindMemory, fmt.Sprintf("Memoria usata di nuovo al %.0f%%", r.Memory.UsedPercent()), now)
 	}
 	switch {
 	case loadHigh && enough:
 		h.setAlert(m, kindLoad, Warning, fmt.Sprintf("Carico %.1f su %d core da %d minuti", r.CPU.Load1, r.CPU.Cores, t.SustainedMinutes), now)
 	case r.CPU.Load1 < t.LoadPerCore*float64(r.CPU.Cores):
-		h.clearAlert(m, kindLoad, now)
+		h.clearAlert(m, kindLoad, fmt.Sprintf("Carico di nuovo a %.1f su %d core", r.CPU.Load1, r.CPU.Cores), now)
 	}
 }
 
@@ -191,6 +194,21 @@ func (h *Hub) checkSilent(now time.Time) {
 		}
 		h.setAlert(m, kindSilent, Critical, msg, now)
 	}
+}
+
+// diskName dà un nome comprensibile al punto di montaggio, per avvisi e notifiche.
+func diskName(mount string) string {
+	switch {
+	case mount == "/":
+		return "Disco principale (/)"
+	case mount == "/boot":
+		return "Partizione di avvio (/boot)"
+	case mount == "/boot/efi":
+		return "Partizione EFI (/boot/efi)"
+	case strings.HasPrefix(mount, "/Volumes/"):
+		return "Volume " + strings.TrimPrefix(mount, "/Volumes/")
+	}
+	return "Partizione " + mount
 }
 
 func bytesText(b uint64) string {
