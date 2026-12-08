@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -123,6 +124,9 @@ func send(client *http.Client, cfg *Config, version string) error {
 // quelle usate (al primo invio, o dopo una modifica dall'app) rilegge e invia di nuovo subito.
 func syncSites(client *http.Client, cfg *Config, scanner *sites.Scanner, version string, used sites.Settings) (*sites.Settings, error) {
 	set, err := sendSites(client, cfg, scanner.Scan(version, used))
+	if errors.Is(err, errNotFound) {
+		return &used, nil // hub più vecchio della 0.6: non riceve le installazioni web
+	}
 	if err != nil || set.Equal(used) {
 		return set, err
 	}
@@ -160,11 +164,16 @@ func post(client *http.Client, cfg *Config, path string, v any) ([]byte, error) 
 	}
 	defer resp.Body.Close()
 	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, errNotFound
+	}
 	if resp.StatusCode/100 != 2 {
 		return nil, fmt.Errorf("l'hub ha risposto %s: %s", resp.Status, strings.TrimSpace(string(trimBytes(data, 512))))
 	}
 	return data, nil
 }
+
+var errNotFound = errors.New("l'hub non conosce questa richiesta (versione vecchia)")
 
 func trimBytes(b []byte, n int) []byte {
 	if len(b) > n {

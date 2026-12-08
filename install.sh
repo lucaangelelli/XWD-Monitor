@@ -145,6 +145,14 @@ elif [ ! -f "$config" ]; then
 	fail "questa macchina non ha ancora l'agent: per installarlo serve la riga con --key (xwdmonitor hub enroll-key sull'hub)"
 fi
 
+# Sulla macchina dell'hub l'hub passa per primo al binario nuovo: l'agent nuovo può usare API che
+# l'hub vecchio non ha ancora.
+if [ "$os" = linux ] && systemctl is-active --quiet xwdmonitor-hub 2>/dev/null; then
+	echo "Riavvio l'hub con la versione nuova"
+	systemctl restart xwdmonitor-hub
+	sleep 2
+fi
+
 echo "Provo il collegamento con l'hub"
 /usr/local/bin/xwdmonitor agent -once -config "$config" || fail "l'hub non risponde o non accetta il token (porta 8443 raggiungibile?)"
 
@@ -184,10 +192,6 @@ MemoryMax=64M
 WantedBy=multi-user.target
 EOF
 	systemctl daemon-reload
-	# Sulla macchina dell'hub anche l'hub passa al binario nuovo, prima dell'agent.
-	if systemctl is-active --quiet xwdmonitor-hub; then
-		systemctl restart xwdmonitor-hub
-	fi
 	systemctl enable --quiet xwdmonitor-agent
 	systemctl restart xwdmonitor-agent
 else
