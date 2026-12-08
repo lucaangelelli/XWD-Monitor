@@ -22,6 +22,7 @@ comandi:
   enroll -hub … -key … -name …   registra la macchina sull'hub (lo usa l'installer)
   hub <comando>                  hub centrale (xwdmonitor hub help)
   report                         stampa lo stato della macchina senza inviarlo
+  sites [-root cartella]         stampa lo stato delle installazioni web senza inviarlo
   version                        stampa la versione`
 
 func main() {
@@ -41,6 +42,8 @@ func main() {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		err = enc.Encode(metrics.Collect(version))
+	case "sites":
+		err = agent.PrintSites(os.Args[2:], version)
 	case "version":
 		fmt.Println("xwdmonitor", version)
 	case "-h", "help":

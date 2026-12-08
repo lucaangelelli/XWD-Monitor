@@ -19,7 +19,11 @@ import (
 
 	"xwdmonitor/internal/metrics"
 	"xwdmonitor/internal/pin"
+	"xwdmonitor/internal/sites"
 )
+
+// sitesEvery: le installazioni web si leggono e si inviano una volta ogni tanti report.
+const sitesEvery = 5
 
 const DefaultConfig = "/etc/xwdmonitor/agent.json"
 
@@ -67,8 +71,14 @@ func Main(args []string, version string) error {
 	}
 	client := pin.Client(cfg.Fingerprint, 20*time.Second)
 
+	scanner := sites.NewScanner()
+	var settings sites.Settings
 	if *once {
-		return send(client, cfg, version)
+		if err := send(client, cfg, version); err != nil {
+			return err
+		}
+		_, err := syncSites(client, cfg, scanner, version, settings)
+		return err
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -78,9 +88,16 @@ func Main(args []string, version string) error {
 	ticker := time.NewTicker(time.Duration(cfg.Interval) * time.Second)
 	defer ticker.Stop()
 	failing := false
-	for {
+	for tick := 0; ; tick++ {
 		// Si scrive nel log solo quando cambia lo stato, per non riempirlo a ogni minuto.
-		if err := send(client, cfg, version); err != nil {
+		err := send(client, cfg, version)
+		if err == nil && tick%sitesEvery == 0 {
+			var set *sites.Settings
+			if set, err = syncSites(client, cfg, scanner, version, settings); err == nil {
+				settings = *set
+			}
+		}
+		if err != nil {
 			if !failing {
 				log.Printf("invio non riuscito: %v", err)
 			}
@@ -98,26 +115,72 @@ func Main(args []string, version string) error {
 }
 
 func send(client *http.Client, cfg *Config, version string) error {
-	body, err := json.Marshal(metrics.Collect(version))
-	if err != nil {
-		return err
+	_, err := post(client, cfg, "report", metrics.Collect(version))
+	return err
+}
+
+// syncSites legge e invia le installazioni web. Se l'hub risponde con impostazioni diverse da
+// quelle usate (al primo invio, o dopo una modifica dall'app) rilegge e invia di nuovo subito.
+func syncSites(client *http.Client, cfg *Config, scanner *sites.Scanner, version string, used sites.Settings) (*sites.Settings, error) {
+	set, err := sendSites(client, cfg, scanner.Scan(version, used))
+	if err != nil || set.Equal(used) {
+		return set, err
 	}
-	req, err := http.NewRequest(http.MethodPost, cfg.Hub+"/api/v1/report", bytes.NewReader(body))
+	return sendSites(client, cfg, scanner.Scan(version, *set))
+}
+
+// sendSites invia lo stato delle installazioni web; l'hub risponde con le impostazioni scelte
+// nell'app (cartella degli host, host da ignorare), che valgono dal giro successivo.
+func sendSites(client *http.Client, cfg *Config, s any) (*sites.Settings, error) {
+	data, err := post(client, cfg, "sites", s)
 	if err != nil {
-		return err
+		return nil, err
+	}
+	var set sites.Settings
+	if err := json.Unmarshal(data, &set); err != nil {
+		return nil, fmt.Errorf("impostazioni dell'hub non valide: %w", err)
+	}
+	return &set, nil
+}
+
+func post(client *http.Client, cfg *Config, path string, v any) ([]byte, error) {
+	body, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest(http.MethodPost, cfg.Hub+"/api/v1/"+path, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+cfg.Token)
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := client.Do(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNoContent {
-		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
-		return fmt.Errorf("l'hub ha risposto %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode/100 != 2 {
+		return nil, fmt.Errorf("l'hub ha risposto %s: %s", resp.Status, strings.TrimSpace(string(trimBytes(data, 512))))
 	}
-	return nil
+	return data, nil
+}
+
+func trimBytes(b []byte, n int) []byte {
+	if len(b) > n {
+		return b[:n]
+	}
+	return b
+}
+
+// PrintSites stampa ciò che l'agent invierebbe sulle installazioni web (per provare a mano).
+func PrintSites(args []string, version string) error {
+	fs := flag.NewFlagSet("sites", flag.ExitOnError)
+	root := fs.String("root", "", "cartella degli host (predefinita: la cerca)")
+	fs.Parse(args)
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(sites.NewScanner().Scan(version, sites.Settings{Root: *root}))
 }
 
 // Enroll registra la macchina sull'hub con il codice di registrazione e stampa il token che

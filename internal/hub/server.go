@@ -20,11 +20,15 @@ func (h *Hub) routes() http.Handler {
 	// Agent
 	mux.HandleFunc("POST /api/v1/report", h.handleReport)
 	mux.HandleFunc("POST /api/v1/enroll", h.handleEnroll)
+	mux.HandleFunc("POST /api/v1/sites", h.handleSites)
 	// App
 	mux.HandleFunc("GET /api/v1/machines", h.user(h.handleMachines))
 	mux.HandleFunc("GET /api/v1/machines/{id}", h.user(h.handleMachine))
 	mux.HandleFunc("GET /api/v1/machines/{id}/reports", h.user(h.handleReports))
+	mux.HandleFunc("GET /api/v1/machines/{id}/sites", h.user(h.handleMachineSites))
 	mux.HandleFunc("GET /api/v1/alerts", h.user(h.handleAlerts))
+	mux.HandleFunc("GET /api/v1/settings", h.user(h.handleGeneralSettings))
+	mux.HandleFunc("PUT /api/v1/settings", h.handleSetSetting)
 	mux.HandleFunc("POST /api/v1/devices", h.handleDevice)
 	mux.HandleFunc("DELETE /api/v1/devices/{token}", h.user(h.handleDeleteDevice))
 	return mux

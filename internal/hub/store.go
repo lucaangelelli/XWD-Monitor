@@ -44,6 +44,28 @@ CREATE TABLE IF NOT EXISTS alerts (
 	resolved   INTEGER
 );
 CREATE INDEX IF NOT EXISTS alerts_open ON alerts(machine_id, kind) WHERE resolved IS NULL;
+CREATE TABLE IF NOT EXISTS sites (
+	machine_id INTEGER PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,
+	time       INTEGER NOT NULL,
+	data       TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS settings (
+	machine_id INTEGER NOT NULL,
+	host       TEXT NOT NULL,
+	key        TEXT NOT NULL,
+	value      TEXT NOT NULL,
+	PRIMARY KEY (machine_id, host, key)
+);
+CREATE TABLE IF NOT EXISTS settings_log (
+	id         INTEGER PRIMARY KEY,
+	time       INTEGER NOT NULL,
+	user       TEXT NOT NULL,
+	machine_id INTEGER NOT NULL,
+	host       TEXT NOT NULL,
+	key        TEXT NOT NULL,
+	old        TEXT,
+	new        TEXT
+);
 CREATE TABLE IF NOT EXISTS devices (
 	token       TEXT PRIMARY KEY,
 	user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -168,8 +190,12 @@ func (s *Store) DeleteMachine(name string) (*Machine, error) {
 	if err != nil {
 		return nil, err
 	}
-	_, err = s.db.Exec(`DELETE FROM machines WHERE id = ?`, m.ID)
-	return m, err
+	for _, q := range []string{`DELETE FROM machines WHERE id = ?`, `DELETE FROM settings WHERE machine_id = ?`, `DELETE FROM settings_log WHERE machine_id = ?`} {
+		if _, err := s.db.Exec(q, m.ID); err != nil {
+			return m, err
+		}
+	}
+	return m, nil
 }
 
 // AddUser registra un utente dell'app e restituisce il suo token (mostrato una volta sola).
@@ -347,4 +373,111 @@ func (s *Store) UpdateAlert(id int64, level Level, message string) error {
 func (s *Store) ResolveAlert(id int64, now time.Time) error {
 	_, err := s.db.Exec(`UPDATE alerts SET resolved = ? WHERE id = ?`, now.Unix(), id)
 	return err
+}
+
+// SaveSites tiene solo l'ultimo stato delle installazioni web di ogni macchina.
+func (s *Store) SaveSites(machineID int64, now time.Time, data []byte) error {
+	_, err := s.db.Exec(`INSERT INTO sites (machine_id, time, data) VALUES (?, ?, ?)
+		ON CONFLICT(machine_id) DO UPDATE SET time = excluded.time, data = excluded.data`, machineID, now.Unix(), string(data))
+	return err
+}
+
+// Sites restituisce l'ultimo stato delle installazioni web (nil se l'agent non l'ha mai inviato).
+func (s *Store) Sites(machineID int64) ([]byte, error) {
+	var data string
+	err := s.db.QueryRow(`SELECT data FROM sites WHERE machine_id = ?`, machineID).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	return []byte(data), err
+}
+
+// Setting è un valore impostato dall'app. MachineID 0 = generale, Host "" = della macchina.
+type Setting struct {
+	MachineID int64  `json:"machine_id"`
+	Host      string `json:"host"`
+	Key       string `json:"key"`
+	Value     string `json:"value"`
+}
+
+// Settings restituisce i valori impostati per la macchina e quelli generali.
+func (s *Store) Settings(machineID int64) ([]Setting, error) {
+	rows, err := s.db.Query(`SELECT machine_id, host, key, value FROM settings WHERE machine_id IN (0, ?) ORDER BY host, key`, machineID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var list []Setting
+	for rows.Next() {
+		var v Setting
+		if err := rows.Scan(&v.MachineID, &v.Host, &v.Key, &v.Value); err != nil {
+			return nil, err
+		}
+		list = append(list, v)
+	}
+	return list, rows.Err()
+}
+
+// SetSetting imposta un valore (value nil = torna al valore rilevato o predefinito) e lo
+// registra nello storico. Restituisce false se il valore non è cambiato.
+func (s *Store) SetSetting(user string, v Setting, value *string) (bool, error) {
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	var old *string
+	err = tx.QueryRow(`SELECT value FROM settings WHERE machine_id = ? AND host = ? AND key = ?`, v.MachineID, v.Host, v.Key).Scan(&old)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return false, err
+	}
+	if (old == nil && value == nil) || (old != nil && value != nil && *old == *value) {
+		return false, nil
+	}
+	if value == nil {
+		_, err = tx.Exec(`DELETE FROM settings WHERE machine_id = ? AND host = ? AND key = ?`, v.MachineID, v.Host, v.Key)
+	} else {
+		_, err = tx.Exec(`INSERT INTO settings (machine_id, host, key, value) VALUES (?, ?, ?, ?)
+			ON CONFLICT(machine_id, host, key) DO UPDATE SET value = excluded.value`, v.MachineID, v.Host, v.Key, *value)
+	}
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.Exec(`INSERT INTO settings_log (time, user, machine_id, host, key, old, new) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		time.Now().Unix(), user, v.MachineID, v.Host, v.Key, old, value); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// SettingChange è una riga dello storico delle impostazioni.
+type SettingChange struct {
+	Time      time.Time `json:"time"`
+	User      string    `json:"user"`
+	MachineID int64     `json:"machine_id"`
+	Host      string    `json:"host"`
+	Key       string    `json:"key"`
+	Old       *string   `json:"old,omitempty"`
+	New       *string   `json:"new,omitempty"`
+}
+
+// SettingsLog restituisce le ultime modifiche della macchina e quelle generali.
+func (s *Store) SettingsLog(machineID int64, limit int) ([]SettingChange, error) {
+	rows, err := s.db.Query(`SELECT time, user, machine_id, host, key, old, new FROM settings_log
+		WHERE machine_id IN (0, ?) ORDER BY id DESC LIMIT ?`, machineID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := []SettingChange{}
+	for rows.Next() {
+		var c SettingChange
+		var t int64
+		if err := rows.Scan(&t, &c.User, &c.MachineID, &c.Host, &c.Key, &c.Old, &c.New); err != nil {
+			return nil, err
+		}
+		c.Time = time.Unix(t, 0).UTC()
+		list = append(list, c)
+	}
+	return list, rows.Err()
 }
