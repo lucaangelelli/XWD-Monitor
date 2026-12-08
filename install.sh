@@ -6,7 +6,7 @@
 # Nuova macchina, con la riga fissa che stampa `xwdmonitor hub enroll-key` sull'hub (la macchina si
 # registra da sola; senza --name usa il nome host):
 #   curl -fsSL https://github.com/@REPO@/releases/latest/download/install.sh | sudo sh -s -- \
-#     --hub https://HUB:8443 --fingerprint IMPRONTA --key CODICE --name "Nome macchina"
+#     --hub https://HUB:9443 --fingerprint IMPRONTA --key CODICE --name "Nome macchina"
 # oppure con un token già creato da `xwdmonitor hub add-machine NOME` (--token al posto di --key).
 # Aggiornamento di una macchina già installata (tiene la sua config):
 #   curl -fsSL https://github.com/@REPO@/releases/latest/download/install.sh | sudo sh
@@ -125,8 +125,16 @@ group=$(id -gn "$user")
 config=/etc/xwdmonitor/agent.json
 mkdir -p /etc/xwdmonitor
 if [ -n "$key" ] && [ -f "$config" ]; then
-	# Rilanciare la riga fissa su una macchina già registrata la aggiorna e basta.
-	echo "La macchina è già registrata: aggiorno solo il programma"
+	# Rilanciare la riga fissa su una macchina già registrata la aggiorna e basta; se l'hub ha
+	# cambiato indirizzo la sposta, con lo stesso token (la prova qui sotto controlla che vada).
+	current=$(sed -n 's/.*"hub": *"\([^"]*\)".*/\1/p' "$config")
+	if [ "$current" != "$hub" ]; then
+		token=$(sed -n 's/.*"token": *"\([^"]*\)".*/\1/p' "$config")
+		[ -n "$token" ] || fail "non trovo il token della macchina in $config"
+		echo "Sposto la macchina sull'hub $hub"
+	else
+		echo "La macchina è già registrata: aggiorno solo il programma"
+	fi
 elif [ -n "$key" ]; then
 	name=${name:-$(hostname -s 2>/dev/null || hostname)}
 	echo "Registro la macchina sull'hub come \"$name\""
@@ -156,7 +164,7 @@ if [ "$os" = linux ] && systemctl is-active --quiet xwdmonitor-hub 2>/dev/null; 
 fi
 
 echo "Provo il collegamento con l'hub"
-/usr/local/bin/xwdmonitor agent -once -config "$config" || fail "l'hub non risponde o non accetta il token (porta 8443 raggiungibile?)"
+/usr/local/bin/xwdmonitor agent -once -config "$config" || fail "l'hub non risponde o non accetta il token (porta dell'hub raggiungibile?)"
 
 if [ "$os" = linux ]; then
 	# Solo lettura: legge lo stato della macchina e lo invia all'hub, non apre porte.

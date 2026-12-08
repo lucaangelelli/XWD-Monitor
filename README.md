@@ -17,7 +17,7 @@ sudo -u xwdmonitor /usr/local/bin/xwdmonitor hub enroll-key
 La stessa riga va bene per tutte le macchine: si incolla da un utente con sudo, cambiando il nome:
 
 ```sh
-curl -fsSL https://github.com/lucaangelelli/XWD-Monitor/releases/latest/download/install.sh | sudo sh -s -- --hub https://HUB:8443 --fingerprint IMPRONTA --key CODICE --name "Nome macchina"
+curl -fsSL https://github.com/lucaangelelli/XWD-Monitor/releases/latest/download/install.sh | sudo sh -s -- --hub https://HUB:9443 --fingerprint IMPRONTA --key CODICE --name "Nome macchina"
 ```
 
 L'installer scarica il binario dell'ultima release controllandone l'impronta SHA-256, crea l'utente di
@@ -41,6 +41,14 @@ parametri (la config resta quella che c'è):
 ```sh
 curl -fsSL https://github.com/lucaangelelli/XWD-Monitor/releases/latest/download/install.sh | sudo sh
 ```
+
+## Spostare l'hub
+Si copiano sul nuovo server `/etc/xwdmonitor/hub.json` (con `listen` e `public_url` nuovi, più la
+chiave APNs) e `/var/lib/xwdmonitor`: certificato, impronta, token e storico restano gli stessi. Su
+ogni macchina si rilancia la riga di installazione con il nuovo `--hub` (dalla 0.7.3 sposta una
+macchina già registrata tenendo il suo token). Nell'app si apre
+`heartbeat://setup?hub=NUOVO&fingerprint=IMPRONTA`: senza token, con la stessa impronta, tiene
+l'utente che c'è.
 
 ## Togliere una macchina
 Dopo aver disinstallato l'agent, sull'hub:
