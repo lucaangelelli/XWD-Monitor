@@ -36,6 +36,8 @@ const usage = `uso: xwdmonitor hub <comando> [-config file] [argomenti]
 
 comandi:
   run                  avvia l'hub
+  enroll-key [-new]    stampa la riga fissa che installa e registra l'agent su qualsiasi
+                       macchina (-new cambia il codice di registrazione)
   add-machine NOME     registra una macchina e stampa la riga che installa il suo agent
   remove-machine NOME  toglie una macchina con il suo storico e i suoi avvisi
   add-user NOME        registra un utente dell'app e stampa il suo token
@@ -50,6 +52,7 @@ func Main(args []string, version string) error {
 	cmd := args[0]
 	fs := flag.NewFlagSet("hub "+cmd, flag.ExitOnError)
 	path := fs.String("config", DefaultConfig, "file di configurazione dell'hub")
+	renew := fs.Bool("new", false, "enroll-key: crea un nuovo codice di registrazione")
 	fs.Parse(args[1:])
 	cfg, err := loadConfig(*path)
 	if err != nil {
@@ -66,6 +69,8 @@ func Main(args []string, version string) error {
 			return fmt.Errorf("uso: xwdmonitor hub %s NOME", cmd)
 		}
 		return add(cfg, cmd, fs.Arg(0))
+	case "enroll-key":
+		return printEnrollLine(cfg, *renew)
 	case "remove-machine":
 		if fs.NArg() != 1 {
 			return fmt.Errorf("uso: xwdmonitor hub %s NOME", cmd)

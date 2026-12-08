@@ -119,3 +119,44 @@ func send(client *http.Client, cfg *Config, version string) error {
 	}
 	return nil
 }
+
+// Enroll registra la macchina sull'hub con il codice di registrazione e stampa il token che
+// l'hub le assegna. Lo usa install.sh per scrivere agent.json.
+func Enroll(args []string) error {
+	fs := flag.NewFlagSet("enroll", flag.ExitOnError)
+	hub := fs.String("hub", "", "indirizzo dell'hub (https://…)")
+	fingerprint := fs.String("fingerprint", "", "impronta SHA-256 del certificato dell'hub")
+	key := fs.String("key", "", "codice di registrazione dell'hub")
+	name := fs.String("name", "", "nome della macchina in Heartbeat")
+	fs.Parse(args)
+	if !strings.HasPrefix(*hub, "https://") || *fingerprint == "" || *key == "" || strings.TrimSpace(*name) == "" {
+		return fmt.Errorf("uso: xwdmonitor enroll -hub https://… -fingerprint IMPRONTA -key CODICE -name NOME")
+	}
+	body, err := json.Marshal(map[string]string{"name": strings.TrimSpace(*name)})
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequest(http.MethodPost, strings.TrimRight(*hub, "/")+"/api/v1/enroll", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+*key)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := pin.Client(*fingerprint, 20*time.Second).Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		msg, _ := io.ReadAll(io.LimitReader(resp.Body, 512))
+		return fmt.Errorf("l'hub ha risposto %s: %s", resp.Status, strings.TrimSpace(string(msg)))
+	}
+	var reply struct {
+		Token string `json:"token"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&reply); err != nil || reply.Token == "" {
+		return fmt.Errorf("risposta dell'hub non valida")
+	}
+	fmt.Println(reply.Token)
+	return nil
+}

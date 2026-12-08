@@ -19,6 +19,7 @@ const usage = `uso: xwdmonitor <comando>
 
 comandi:
   agent [-config file] [-once]   invia lo stato della macchina all'hub
+  enroll -hub … -key … -name …   registra la macchina sull'hub (lo usa l'installer)
   hub <comando>                  hub centrale (xwdmonitor hub help)
   report                         stampa lo stato della macchina senza inviarlo
   version                        stampa la versione`
@@ -32,6 +33,8 @@ func main() {
 	switch os.Args[1] {
 	case "agent":
 		err = agent.Main(os.Args[2:], version)
+	case "enroll":
+		err = agent.Enroll(os.Args[2:])
 	case "hub":
 		err = hub.Main(os.Args[2:], version)
 	case "report":

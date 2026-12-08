@@ -19,6 +19,7 @@ func (h *Hub) routes() http.Handler {
 	mux := http.NewServeMux()
 	// Agent
 	mux.HandleFunc("POST /api/v1/report", h.handleReport)
+	mux.HandleFunc("POST /api/v1/enroll", h.handleEnroll)
 	// App
 	mux.HandleFunc("GET /api/v1/machines", h.user(h.handleMachines))
 	mux.HandleFunc("GET /api/v1/machines/{id}", h.user(h.handleMachine))

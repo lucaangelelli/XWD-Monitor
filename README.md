@@ -7,22 +7,27 @@ e lo invia all'hub ogni minuto; non apre porte e non esegue comandi.
 Binario unico in Go, statico, per Linux e macOS (Intel e ARM).
 
 ## Installare l'agent
-La riga completa (indirizzo dell'hub, impronta del suo certificato e token della macchina) la stampa
-l'hub:
+Sull'hub, una volta sola, si stampa la riga fissa (indirizzo dell'hub, impronta del suo certificato e
+codice di registrazione):
 
 ```sh
-sudo -u xwdmonitor /usr/local/bin/xwdmonitor hub add-machine "Nome macchina"
+sudo -u xwdmonitor /usr/local/bin/xwdmonitor hub enroll-key
 ```
 
-e va incollata sulla macchina da un utente con sudo:
+La stessa riga va bene per tutte le macchine: si incolla da un utente con sudo, cambiando il nome:
 
 ```sh
-curl -fsSL https://github.com/lucaangelelli/XWD-Monitor/releases/latest/download/install.sh | sudo sh -s -- --hub https://HUB:8443 --fingerprint IMPRONTA --token TOKEN
+curl -fsSL https://github.com/lucaangelelli/XWD-Monitor/releases/latest/download/install.sh | sudo sh -s -- --hub https://HUB:8443 --fingerprint IMPRONTA --key CODICE --name "Nome macchina"
 ```
 
 L'installer scarica il binario dell'ultima release controllandone l'impronta SHA-256, crea l'utente di
-sistema (`xwdmonitor` su Linux, `_xwdmonitor` su macOS), scrive `/etc/xwdmonitor/agent.json`, prova
-un invio all'hub e installa il servizio (systemd o launchd).
+sistema (`xwdmonitor` su Linux, `_xwdmonitor` su macOS), registra la macchina sull'hub (che le dà il
+suo token), scrive `/etc/xwdmonitor/agent.json`, prova un invio e installa il servizio (systemd o
+launchd). Su una macchina già registrata la stessa riga aggiorna soltanto il programma.
+
+Chi conosce il codice può solo aggiungere macchine. `hub enroll-key -new` lo cambia: le righe vecchie
+smettono di funzionare, le macchine già registrate no. In alternativa `hub add-machine NOME` stampa
+una riga con il token di una sola macchina (`--token` al posto di `--key`).
 
 ## Aggiornare
 Sulla macchina, la stessa riga senza parametri (la config resta quella che c'è):

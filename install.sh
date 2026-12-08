@@ -3,9 +3,11 @@
 # Modello: build.sh lo completa con versione e impronte dei binari e lo pubblica nella release,
 # quindi si usa sempre quello della release, mai questo file del repository.
 #
-# Nuova macchina (la riga completa la stampa `xwdmonitor hub add-machine NOME` sull'hub):
+# Nuova macchina, con la riga fissa che stampa `xwdmonitor hub enroll-key` sull'hub (la macchina si
+# registra da sola; senza --name usa il nome host):
 #   curl -fsSL https://github.com/@REPO@/releases/latest/download/install.sh | sudo sh -s -- \
-#     --hub https://HUB:8443 --fingerprint IMPRONTA --token TOKEN
+#     --hub https://HUB:8443 --fingerprint IMPRONTA --key CODICE --name "Nome macchina"
+# oppure con un token già creato da `xwdmonitor hub add-machine NOME` (--token al posto di --key).
 # Aggiornamento di una macchina già installata (tiene la sua config):
 #   curl -fsSL https://github.com/@REPO@/releases/latest/download/install.sh | sudo sh
 set -eu
@@ -21,12 +23,16 @@ fail() {
 hub=
 fingerprint=
 token=
+key=
+name=
 while [ $# -gt 0 ]; do
 	[ $# -ge 2 ] || fail "manca il valore di $1"
 	case "$1" in
 	--hub) hub=$2 ;;
 	--fingerprint) fingerprint=$2 ;;
 	--token) token=$2 ;;
+	--key) key=$2 ;;
+	--name) name=$2 ;;
 	*) fail "opzione sconosciuta: $1" ;;
 	esac
 	shift 2
@@ -37,11 +43,14 @@ esac
 case "$fingerprint" in
 *[!0-9a-f]*) fail "impronta non valida" ;;
 esac
-case "$token" in
-*[!A-Za-z0-9_-]*) fail "token non valido" ;;
+case "$token$key" in
+*[!A-Za-z0-9_-]*) fail "token o codice non valido" ;;
 esac
-if [ -n "$hub$fingerprint$token" ] && { [ -z "$hub" ] || [ -z "$fingerprint" ] || [ -z "$token" ]; }; then
-	fail "per una nuova macchina servono --hub, --fingerprint e --token"
+if [ -n "$token" ] && [ -n "$key" ]; then
+	fail "usare --token oppure --key, non tutti e due"
+fi
+if [ -n "$hub$fingerprint$token$key" ] && { [ -z "$hub" ] || [ -z "$fingerprint" ] || [ -z "$token$key" ]; }; then
+	fail "per una nuova macchina servono --hub, --fingerprint e --key (o --token)"
 fi
 
 [ "$(id -u)" = 0 ] || fail "serve root: ... | sudo sh -s -- ..."
@@ -113,6 +122,15 @@ group=$(id -gn "$user")
 
 config=/etc/xwdmonitor/agent.json
 mkdir -p /etc/xwdmonitor
+if [ -n "$key" ] && [ -f "$config" ]; then
+	# Rilanciare la riga fissa su una macchina già registrata la aggiorna e basta.
+	echo "La macchina è già registrata: aggiorno solo il programma"
+elif [ -n "$key" ]; then
+	name=${name:-$(hostname -s 2>/dev/null || hostname)}
+	echo "Registro la macchina sull'hub come \"$name\""
+	token=$(/usr/local/bin/xwdmonitor enroll -hub "$hub" -fingerprint "$fingerprint" -key "$key" -name "$name") ||
+		fail "registrazione non riuscita (nome già usato? scegline un altro con --name)"
+fi
 if [ -n "$token" ]; then
 	cat >"$config" <<EOF
 {
@@ -124,7 +142,7 @@ EOF
 	chown "root:$group" "$config"
 	chmod 640 "$config"
 elif [ ! -f "$config" ]; then
-	fail "questa macchina non ha ancora l'agent: la riga per installarlo la stampa 'xwdmonitor hub add-machine NOME' sull'hub"
+	fail "questa macchina non ha ancora l'agent: per installarlo serve la riga con --key (xwdmonitor hub enroll-key sull'hub)"
 fi
 
 echo "Provo il collegamento con l'hub"
