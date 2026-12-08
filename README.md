@@ -31,6 +31,15 @@ Sulla macchina, la stessa riga senza parametri (la config resta quella che c'è)
 curl -fsSL https://github.com/lucaangelelli/XWD-Monitor/releases/latest/download/install.sh | sudo sh
 ```
 
+## Togliere una macchina
+Dopo aver disinstallato l'agent, sull'hub:
+
+```sh
+sudo -u xwdmonitor /usr/local/bin/xwdmonitor hub remove-machine "Nome macchina"
+```
+
+toglie la macchina con il suo storico e i suoi avvisi; il suo token non vale più.
+
 ## Compilare e pubblicare
 - `./build.sh VERSIONE`: binari in `build/` e `build/install.sh` completato con versione e impronte.
 - `./release.sh VERSIONE`: compila, crea il tag `vVERSIONE` e pubblica la release su GitHub.

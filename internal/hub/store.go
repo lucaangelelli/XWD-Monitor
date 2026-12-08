@@ -162,6 +162,16 @@ func (s *Store) AddMachine(name string) (string, error) {
 	return token, err
 }
 
+// DeleteMachine toglie una macchina con il suo storico e i suoi avvisi (ON DELETE CASCADE).
+func (s *Store) DeleteMachine(name string) (*Machine, error) {
+	m, err := s.machine(`WHERE name = ?`, name)
+	if err != nil {
+		return nil, err
+	}
+	_, err = s.db.Exec(`DELETE FROM machines WHERE id = ?`, m.ID)
+	return m, err
+}
+
 // AddUser registra un utente dell'app e restituisce il suo token (mostrato una volta sola).
 func (s *Store) AddUser(name string) (string, error) {
 	token, hash, err := newToken()

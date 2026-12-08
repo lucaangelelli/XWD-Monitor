@@ -37,6 +37,7 @@ const usage = `uso: xwdmonitor hub <comando> [-config file] [argomenti]
 comandi:
   run                  avvia l'hub
   add-machine NOME     registra una macchina e stampa la riga che installa il suo agent
+  remove-machine NOME  toglie una macchina con il suo storico e i suoi avvisi
   add-user NOME        registra un utente dell'app e stampa il suo token
   machines             elenca le macchine e il loro stato
   fingerprint          stampa l'impronta del certificato dell'hub`
@@ -65,6 +66,11 @@ func Main(args []string, version string) error {
 			return fmt.Errorf("uso: xwdmonitor hub %s NOME", cmd)
 		}
 		return add(cfg, cmd, fs.Arg(0))
+	case "remove-machine":
+		if fs.NArg() != 1 {
+			return fmt.Errorf("uso: xwdmonitor hub %s NOME", cmd)
+		}
+		return removeMachine(cfg, fs.Arg(0))
 	case "machines":
 		return listMachines(cfg)
 	case "fingerprint":
@@ -122,6 +128,23 @@ func publicURL(cfg *Config) string {
 	}
 	_, port, _ := net.SplitHostPort(cfg.Listen)
 	return "https://INDIRIZZO-HUB:" + port
+}
+
+func removeMachine(cfg *Config, name string) error {
+	h, err := openHub(cfg)
+	if err != nil {
+		return err
+	}
+	defer h.store.Close()
+	m, err := h.store.DeleteMachine(name)
+	if errors.Is(err, errNotFound) {
+		return fmt.Errorf("nessuna macchina si chiama %q (elenco: xwdmonitor hub machines)", name)
+	}
+	if err != nil {
+		return err
+	}
+	fmt.Printf("Macchina %q tolta, con il suo storico e i suoi avvisi. Il suo token non vale più.\n", m.Name)
+	return nil
 }
 
 func listMachines(cfg *Config) error {
