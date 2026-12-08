@@ -17,9 +17,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"text/tabwriter"
 	"time"
+
+	"xwdmonitor/internal/update"
 )
 
 type Hub struct {
@@ -27,6 +30,29 @@ type Hub struct {
 	store  *Store
 	notify Notifier
 	apns   *apnsNotifier // nil se le push non sono configurate
+	latest atomic.Value  // string: ultima versione firmata di xwdmonitor su GitHub
+}
+
+func (h *Hub) latestAgent() string {
+	v, _ := h.latest.Load().(string)
+	return v
+}
+
+// watchReleases legge ogni ora l'ultima release firmata, per mostrare nell'app se un agent è
+// indietro. Gli agent si aggiornano da soli: qui serve solo a saperlo.
+func (h *Hub) watchReleases(ctx context.Context) {
+	for {
+		if r, err := update.Latest(); err == nil {
+			h.latest.Store(r.Version)
+		} else {
+			log.Printf("ultima release: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(time.Hour):
+		}
+	}
 }
 
 // installURL è l'installer dell'agent nell'ultima release su GitHub (vedi install.sh).
@@ -204,6 +230,7 @@ func run(cfg *Config, version string) error {
 		log.Printf("push non configurate: gli avvisi vanno solo nel log")
 	}
 	go h.watch(ctx)
+	go h.watchReleases(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,

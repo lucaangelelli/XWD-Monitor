@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"errors"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -123,6 +124,8 @@ type Machine struct {
 	Created    time.Time
 	LastSeen   *time.Time
 	LastReport []byte
+	// UpdateRequested: "Aggiorna ora" dall'app, in attesa del prossimo report dell'agent.
+	UpdateRequested bool
 }
 
 type Alert struct {
@@ -146,6 +149,13 @@ func openStore(path string) (*Store, error) {
 	if _, err := db.Exec(schema); err != nil {
 		db.Close()
 		return nil, err
+	}
+	// Colonne aggiunte dopo la prima versione: l'errore "duplicate column" vuol dire che c'è già.
+	for _, q := range []string{`ALTER TABLE machines ADD COLUMN update_requested INTEGER NOT NULL DEFAULT 0`} {
+		if _, err := db.Exec(q); err != nil && !strings.Contains(err.Error(), "duplicate column") {
+			db.Close()
+			return nil, err
+		}
 	}
 	return &Store{db: db}, nil
 }
@@ -232,7 +242,7 @@ func (s *Store) Machines() ([]Machine, error) {
 }
 
 func (s *Store) machines(tail string, args ...any) ([]Machine, error) {
-	rows, err := s.db.Query(`SELECT id, name, created, last_seen, last_report FROM machines `+tail, args...)
+	rows, err := s.db.Query(`SELECT id, name, created, last_seen, last_report, update_requested FROM machines `+tail, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -243,7 +253,7 @@ func (s *Store) machines(tail string, args ...any) ([]Machine, error) {
 		var created int64
 		var lastSeen *int64
 		var lastReport *string
-		if err := rows.Scan(&m.ID, &m.Name, &created, &lastSeen, &lastReport); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &created, &lastSeen, &lastReport, &m.UpdateRequested); err != nil {
 			return nil, err
 		}
 		m.Created = time.Unix(created, 0).UTC()
@@ -480,4 +490,10 @@ func (s *Store) SettingsLog(machineID int64, limit int) ([]SettingChange, error)
 		list = append(list, c)
 	}
 	return list, rows.Err()
+}
+
+// SetUpdateRequested segna (o toglie) la richiesta "Aggiorna ora" per la macchina.
+func (s *Store) SetUpdateRequested(machineID int64, on bool) error {
+	_, err := s.db.Exec(`UPDATE machines SET update_requested = ? WHERE id = ?`, on, machineID)
+	return err
 }

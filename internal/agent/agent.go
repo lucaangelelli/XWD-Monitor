@@ -21,6 +21,7 @@ import (
 	"xwdmonitor/internal/metrics"
 	"xwdmonitor/internal/pin"
 	"xwdmonitor/internal/sites"
+	"xwdmonitor/internal/update"
 )
 
 // sitesEvery: le installazioni web si leggono e si inviano una volta ogni tanti report.
@@ -115,9 +116,24 @@ func Main(args []string, version string) error {
 	}
 }
 
+// send invia il report. Se dall'app è stato chiesto "Aggiorna ora", l'hub lo dice nella risposta
+// e l'agent crea il file di richiesta: l'aggiornamento lo fa il servizio di root che lo guarda.
 func send(client *http.Client, cfg *Config, version string) error {
-	_, err := post(client, cfg, "report", metrics.Collect(version))
-	return err
+	data, err := post(client, cfg, "report", metrics.Collect(version))
+	if err != nil || len(bytes.TrimSpace(data)) == 0 {
+		return err
+	}
+	var reply struct {
+		Update bool `json:"update"`
+	}
+	if json.Unmarshal(data, &reply) == nil && reply.Update {
+		if err := os.WriteFile(update.RequestFile(), []byte(time.Now().Format(time.RFC3339)+"\n"), 0o644); err != nil {
+			log.Printf("richiesta di aggiornamento: %v", err)
+		} else {
+			log.Printf("aggiornamento richiesto dall'app")
+		}
+	}
+	return nil
 }
 
 // syncSites legge e invia le installazioni web. Se l'hub risponde con impostazioni diverse da

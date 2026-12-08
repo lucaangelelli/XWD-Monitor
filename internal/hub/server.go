@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"xwdmonitor/internal/report"
+	"xwdmonitor/internal/update"
 )
 
 const maxReportSize = 1 << 20
@@ -26,6 +27,7 @@ func (h *Hub) routes() http.Handler {
 	mux.HandleFunc("GET /api/v1/machines/{id}", h.user(h.handleMachine))
 	mux.HandleFunc("GET /api/v1/machines/{id}/reports", h.user(h.handleReports))
 	mux.HandleFunc("GET /api/v1/machines/{id}/sites", h.user(h.handleMachineSites))
+	mux.HandleFunc("POST /api/v1/machines/{id}/update", h.user(h.handleRequestUpdate))
 	mux.HandleFunc("GET /api/v1/alerts", h.user(h.handleAlerts))
 	mux.HandleFunc("GET /api/v1/settings", h.user(h.handleGeneralSettings))
 	mux.HandleFunc("PUT /api/v1/settings", h.handleSetSetting)
@@ -71,8 +73,32 @@ func (h *Hub) handleReport(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "errore interno", http.StatusInternalServerError)
 		return
 	}
-	w.WriteHeader(http.StatusNoContent)
+	// "Aggiorna ora": si dice all'agent nella risposta, solo dalla 0.7 (le versioni prima
+	// considerano un errore qualsiasi risposta diversa da 204).
+	if m.UpdateRequested && !update.Newer("0.7.0", rep.Agent) {
+		if err := h.store.SetUpdateRequested(m.ID, false); err != nil {
+			log.Printf("aggiornamento di %s: %v", m.Name, err)
+		}
+		log.Printf("aggiornamento chiesto all'agent di %s (%s)", m.Name, rep.Agent)
+		writeJSON(w, map[string]bool{"update": true})
+	} else {
+		w.WriteHeader(http.StatusNoContent)
+	}
 	h.evaluate(m, &rep, now)
+}
+
+// handleRequestUpdate segna la richiesta "Aggiorna ora": parte al prossimo report (entro un minuto).
+func (h *Hub) handleRequestUpdate(w http.ResponseWriter, r *http.Request) {
+	m := h.machineFromPath(w, r)
+	if m == nil {
+		return
+	}
+	if err := h.store.SetUpdateRequested(m.ID, true); err != nil {
+		log.Printf("aggiornamento: %v", err)
+		http.Error(w, "errore interno", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // user lascia passare solo le richieste con il token di un utente dell'app.
@@ -106,6 +132,9 @@ type machineView struct {
 	LastSeen *time.Time       `json:"last_seen,omitempty"`
 	Alerts   []alertView      `json:"alerts"`
 	Report   *json.RawMessage `json:"report,omitempty"`
+	// Aggiornamento dell'agent: ultima versione firmata su GitHub e richiesta in attesa.
+	LatestAgent     string `json:"latest_agent,omitempty"`
+	UpdateRequested bool   `json:"update_requested"`
 }
 
 func viewAlerts(list []Alert) []alertView {
@@ -121,7 +150,8 @@ func (h *Hub) view(m *Machine) (machineView, error) {
 	if err != nil {
 		return machineView{}, err
 	}
-	v := machineView{ID: m.ID, Name: m.Name, Status: "ok", LastSeen: m.LastSeen, Alerts: viewAlerts(alerts)}
+	v := machineView{ID: m.ID, Name: m.Name, Status: "ok", LastSeen: m.LastSeen, Alerts: viewAlerts(alerts),
+		LatestAgent: h.latestAgent(), UpdateRequested: m.UpdateRequested}
 	for _, a := range alerts {
 		if a.Level == Critical {
 			v.Status = "critical"

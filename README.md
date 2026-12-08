@@ -30,7 +30,13 @@ smettono di funzionare, le macchine già registrate no. In alternativa `hub add-
 una riga con il token di una sola macchina (`--token` al posto di `--key`).
 
 ## Aggiornare
-Sulla macchina, la stessa riga senza parametri (la config resta quella che c'è):
+Dalla 0.7 le macchine si aggiornano da sole: ogni ora (timer di sistema) `xwdmonitor update`, come
+root, installa l'ultima release se la firma ed25519 di `release.json` è giusta e l'impronta del
+binario corrisponde. Dall'app, "Aggiorna ora" nel dettaglio della macchina lo fa partire subito.
+Si controlla a mano con `sudo /usr/local/bin/xwdmonitor update`.
+
+Le macchine con una versione prima della 0.7 vanno aggiornate una volta con la stessa riga senza
+parametri (la config resta quella che c'è):
 
 ```sh
 curl -fsSL https://github.com/lucaangelelli/XWD-Monitor/releases/latest/download/install.sh | sudo sh
@@ -47,4 +53,6 @@ toglie la macchina con il suo storico e i suoi avvisi; il suo token non vale pi�
 
 ## Compilare e pubblicare
 - `./build.sh VERSIONE`: binari in `build/` e `build/install.sh` completato con versione e impronte.
-- `./release.sh VERSIONE`: compila, crea il tag `vVERSIONE` e pubblica la release su GitHub.
+- `./release.sh VERSIONE`: compila, firma `release.json` con la chiave del Portachiavi del Mac
+  (account `xwdmonitor-release`), crea il tag `vVERSIONE` e pubblica la release su GitHub. Senza
+  firma valida le macchine non installano la release.

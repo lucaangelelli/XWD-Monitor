@@ -10,6 +10,8 @@
 # oppure con un token già creato da `xwdmonitor hub add-machine NOME` (--token al posto di --key).
 # Aggiornamento di una macchina già installata (tiene la sua config):
 #   curl -fsSL https://github.com/@REPO@/releases/latest/download/install.sh | sudo sh
+# Dalla 0.7 non serve più: l'installer mette anche l'aggiornamento automatico (`xwdmonitor update`
+# come root ogni ora, o subito con "Aggiorna ora" nell'app), che installa solo release firmate.
 set -eu
 
 VERSION='@VERSION@'
@@ -168,6 +170,8 @@ Wants=network-online.target
 ExecStart=/usr/local/bin/xwdmonitor agent -config /etc/xwdmonitor/agent.json
 User=xwdmonitor
 Group=xwdmonitor
+# /run/xwdmonitor: l'agent ci crea "update" quando l'app chiede di aggiornare subito.
+RuntimeDirectory=xwdmonitor
 Restart=always
 RestartSec=10
 
@@ -191,7 +195,41 @@ MemoryMax=64M
 [Install]
 WantedBy=multi-user.target
 EOF
+	# Aggiornamento automatico: ogni ora, o subito quando l'agent crea /run/xwdmonitor/update.
+	cat >/etc/systemd/system/xwdmonitor-update.service <<'EOF'
+[Unit]
+Description=xwdmonitor: aggiornamento all'ultima release firmata
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/xwdmonitor update
+EOF
+	cat >/etc/systemd/system/xwdmonitor-update.timer <<'EOF'
+[Unit]
+Description=xwdmonitor: controllo degli aggiornamenti ogni ora
+
+[Timer]
+OnBootSec=10min
+OnUnitActiveSec=1h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target
+EOF
+	cat >/etc/systemd/system/xwdmonitor-update.path <<'EOF'
+[Unit]
+Description=xwdmonitor: aggiornamento chiesto dall'app
+
+[Path]
+PathExists=/run/xwdmonitor/update
+
+[Install]
+WantedBy=multi-user.target
+EOF
 	systemctl daemon-reload
+	systemctl enable --quiet --now xwdmonitor-update.timer xwdmonitor-update.path
 	systemctl enable --quiet xwdmonitor-agent
 	systemctl restart xwdmonitor-agent
 else
@@ -235,6 +273,45 @@ EOF
 	touch /var/log/xwdmonitor-agent.log
 	chown "$user:$group" /var/log/xwdmonitor-agent.log
 	launchctl bootstrap system "$plist"
+
+	# Aggiornamento automatico: ogni ora, o subito quando l'agent crea il file "update".
+	mkdir -p "/Library/Application Support/xwdmonitor"
+	chown "$user:$group" "/Library/Application Support/xwdmonitor"
+	chmod 755 "/Library/Application Support/xwdmonitor"
+	ulabel=it.xwebdesign.xwdmonitor.update
+	uplist=/Library/LaunchDaemons/$ulabel.plist
+	if launchctl print "system/$ulabel" >/dev/null 2>&1; then
+		launchctl bootout "system/$ulabel" || true
+		sleep 1
+	fi
+	cat >"$uplist" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>it.xwebdesign.xwdmonitor.update</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/usr/local/bin/xwdmonitor</string>
+		<string>update</string>
+	</array>
+	<key>StartInterval</key>
+	<integer>3600</integer>
+	<key>WatchPaths</key>
+	<array>
+		<string>/Library/Application Support/xwdmonitor/update</string>
+	</array>
+	<key>StandardOutPath</key>
+	<string>/var/log/xwdmonitor-update.log</string>
+	<key>StandardErrorPath</key>
+	<string>/var/log/xwdmonitor-update.log</string>
+</dict>
+</plist>
+EOF
+	chown root:wheel "$uplist"
+	chmod 644 "$uplist"
+	launchctl bootstrap system "$uplist"
 fi
 
 echo "Agent di xwdmonitor $VERSION attivo su $(hostname)."

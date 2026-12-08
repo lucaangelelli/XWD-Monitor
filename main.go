@@ -10,6 +10,7 @@ import (
 	"xwdmonitor/internal/agent"
 	"xwdmonitor/internal/hub"
 	"xwdmonitor/internal/metrics"
+	"xwdmonitor/internal/update"
 )
 
 // version è impostata da build.sh con -ldflags.
@@ -23,6 +24,7 @@ comandi:
   hub <comando>                  hub centrale (xwdmonitor hub help)
   report                         stampa lo stato della macchina senza inviarlo
   sites [-root cartella]         stampa lo stato delle installazioni web senza inviarlo
+  update [-force]                installa l'ultima release firmata (come root; lo lancia il timer)
   version                        stampa la versione`
 
 func main() {
@@ -42,6 +44,10 @@ func main() {
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		err = enc.Encode(metrics.Collect(version))
+	case "update":
+		err = update.Main(os.Args[2:], version)
+	case "sign":
+		err = update.Sign(os.Args[2:])
 	case "sites":
 		err = agent.PrintSites(os.Args[2:], version)
 	case "version":

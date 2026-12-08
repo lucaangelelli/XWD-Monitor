@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Compila xwdmonitor per tutte le piattaforme in build/ (binari statici, senza cgo) e completa
-# install.sh con versione e impronte dei binari (build/install.sh, quello pubblicato nella release).
+# install.sh con versione e impronte dei binari (build/install.sh, quello pubblicato nella release),
+# più SHA256SUMS e release.json (da firmare: lo fa release.sh).
 # Uso: ./build.sh [versione]   (predefinita: la data di oggi)
 set -euo pipefail
 cd "${0:A:h}"
@@ -27,3 +28,8 @@ awk -v repo="$repo" -v version="$version" -v sums="$sums" '
 sh -n build/install.sh
 echo build/install.sh
 (cd build && shasum -a 256 xwdmonitor-* install.sh > SHA256SUMS)
+# release.json: versione e impronte, firmato da release.sh (l'aggiornamento automatico lo verifica).
+awk -v version="$version" 'BEGIN { printf "{\"version\":\"%s\",\"files\":{", version }
+	{ printf "%s\"%s\":\"%s\"", (NR > 1 ? "," : ""), $2, $1 }
+	END { print "}}" }' build/SHA256SUMS > build/release.json
+echo build/release.json
