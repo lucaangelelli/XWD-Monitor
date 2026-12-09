@@ -27,7 +27,7 @@ const (
 	kindService = "service:"  // + service name
 	kindVolume  = "volume:"   // + mount point
 	kindCert    = "cert:"     // + first name of the certificate
-	kindCertFor = "certname:" // + name: nginx serves a certificate that does not cover it
+	kindCertFor = "certname:" // + name: the web server serves a certificate that does not cover it
 	kindURLs    = "urls"      // the machine's sites seen from outside
 )
 
@@ -261,8 +261,8 @@ func (h *Hub) certsOf(machineID int64) []report.Cert {
 	return s.Certs
 }
 
-// evaluateCerts checks the expiry of the certificates served by nginx. Names of the same
-// certificate (same serial) make one alert. An empty list (old agent, nginx config not read)
+// evaluateCerts checks the expiry of the certificates served by nginx or Apache. Names of the same
+// certificate (same serial) make one alert. An empty list (old agent, web server config not read)
 // changes nothing, so a bad read does not close and reopen the alerts.
 func (h *Hub) evaluateCerts(m *Machine, certs []report.Cert, ms *machineSettings, now time.Time) {
 	if len(certs) == 0 {
@@ -277,10 +277,10 @@ func (h *Hub) evaluateCerts(m *Machine, certs []report.Cert, ms *machineSettings
 		kind := kindCertFor + c.Name
 		if c.NotAfter != nil && c.Error != "" {
 			seen[kind] = true
-			h.setAlert(m, kind, Warning, fmt.Sprintf("Per %s nginx serve un certificato che non lo comprende", c.Name), now)
+			h.setAlert(m, kind, Warning, fmt.Sprintf("Per %s il server web serve un certificato che non lo comprende", c.Name), now)
 		} else if c.NotAfter != nil {
 			seen[kind] = true
-			h.clearAlert(m, kind, fmt.Sprintf("Per %s nginx serve di nuovo il certificato giusto", c.Name), now)
+			h.clearAlert(m, kind, fmt.Sprintf("Per %s il server web serve di nuovo il certificato giusto", c.Name), now)
 		}
 		if c.NotAfter != nil {
 			groups[c.Serial] = append(groups[c.Serial], c)
@@ -347,7 +347,7 @@ var urlClient = &http.Client{
 	},
 }
 
-// watchURLs opens every few minutes the sites of all machines, as found by their agents in nginx.
+// watchURLs opens every few minutes the sites of all machines, as found by their agents in nginx or Apache.
 func (h *Hub) watchURLs(ctx context.Context) {
 	for {
 		select {

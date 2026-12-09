@@ -18,13 +18,17 @@ import (
 // maxNames bounds the work on a machine with very many virtual hosts.
 const maxNames = 300
 
-// Certs reads, for every TLS server_name of nginx, the certificate that nginx serves locally,
-// plus how certbot renews it. It needs no privileges: the nginx files and the certbot renewal
-// files are readable by everyone, the keys in /etc/letsencrypt/live are never touched.
+// Certs reads, for every TLS name of nginx and Apache, the certificate that the web server
+// serves locally, plus how certbot renews it. It needs no privileges: the web server files and
+// the certbot renewal files are readable by everyone, the keys in /etc/letsencrypt/live are
+// never touched.
 func Certs() ([]report.Cert, []string) {
 	servers, errs := readNginx()
+	apache, apacheErrs := readApache()
+	servers = append(servers, apache...)
+	errs = append(errs, apacheErrs...)
 	type job struct {
-		name, addr, lineage, file string
+		name, addr, lineage, file, server string
 	}
 	var jobs []job
 	seen := map[string]bool{}
@@ -37,7 +41,7 @@ func Certs() ([]report.Cert, []string) {
 				continue
 			}
 			seen[key] = true
-			jobs = append(jobs, job{name, addr, lineage, s.cert})
+			jobs = append(jobs, job{name, addr, lineage, s.cert, s.server})
 		}
 	}
 
@@ -54,18 +58,18 @@ func Certs() ([]report.Cert, []string) {
 		list[i] = report.Cert{Name: j.name, Port: port, Lineage: j.lineage, Authenticator: r.authenticator, Challenge: r.challenge}
 		wg.Add(1)
 		sem <- struct{}{}
-		go func(c *report.Cert, addr string) {
+		go func(c *report.Cert, addr, server string) {
 			defer func() { <-sem; wg.Done() }()
-			served(c, addr)
-		}(&list[i], j.addr)
+			served(c, addr, server)
+		}(&list[i], j.addr, j.server)
 	}
 	wg.Wait()
 	sort.Slice(list, func(a, b int) bool { return list[a].Name < list[b].Name })
 	return list, errs
 }
 
-// served connects to nginx as the browser of c.Name would and reads the certificate it gets.
-func served(c *report.Cert, addr string) {
+// served connects to the web server as the browser of c.Name would and reads the certificate it gets.
+func served(c *report.Cert, addr, server string) {
 	dialer := &net.Dialer{Timeout: 5 * time.Second}
 	conn, err := tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{
 		ServerName: c.Name,
@@ -74,7 +78,7 @@ func served(c *report.Cert, addr string) {
 		InsecureSkipVerify: true,
 	})
 	if err != nil {
-		c.Error = fmt.Sprintf("nginx non risponde su %s: %v", addr, err)
+		c.Error = fmt.Sprintf("%s non risponde su %s: %v", server, addr, err)
 		return
 	}
 	defer conn.Close()

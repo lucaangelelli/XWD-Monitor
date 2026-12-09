@@ -11,11 +11,12 @@ import (
 // nginxConfs are the main nginx files looked for: Linux, Homebrew on Apple Silicon and on Intel.
 var nginxConfs = []string{"/etc/nginx/nginx.conf", "/opt/homebrew/etc/nginx/nginx.conf", "/usr/local/etc/nginx/nginx.conf"}
 
-// tlsServer is a server block of nginx with TLS.
+// tlsServer is a server block of nginx, or a virtual host of Apache, with TLS.
 type tlsServer struct {
-	names []string // server_name values that are real host names
-	addrs []string // where to connect: host:port from listen
-	cert  string   // ssl_certificate
+	names  []string // server_name / ServerName and ServerAlias values that are real host names
+	addrs  []string // where to connect: host:port from listen / <VirtualHost>
+	cert   string   // ssl_certificate / SSLCertificateFile
+	server string   // "nginx" or "Apache", for messages
 }
 
 // readNginx parses the nginx configuration (following include) and returns the server blocks
@@ -176,7 +177,7 @@ func (p *nginxParser) closeServer() {
 		}
 	}
 	if len(names) > 0 {
-		p.servers = append(p.servers, tlsServer{names: names, addrs: addrs, cert: cert})
+		p.servers = append(p.servers, tlsServer{names: names, addrs: addrs, cert: cert, server: "nginx"})
 	}
 }
 

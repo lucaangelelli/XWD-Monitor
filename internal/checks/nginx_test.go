@@ -89,17 +89,17 @@ func TestServed(t *testing.T) {
 	addr := strings.TrimPrefix(srv.URL, "https://")
 
 	ok := report.Cert{Name: "example.com"}
-	served(&ok, addr)
+	served(&ok, addr, "nginx")
 	if ok.NotAfter == nil || ok.Error != "" || ok.Serial == "" {
 		t.Errorf("example.com = %+v", ok)
 	}
 	wrong := report.Cert{Name: "other.it"}
-	served(&wrong, addr)
+	served(&wrong, addr, "nginx")
 	if wrong.NotAfter == nil || !strings.Contains(wrong.Error, "other.it") {
 		t.Errorf("other.it = %+v", wrong)
 	}
 	down := report.Cert{Name: "example.com"}
-	served(&down, "127.0.0.1:1")
+	served(&down, "127.0.0.1:1", "nginx")
 	if down.NotAfter != nil || down.Error == "" {
 		t.Errorf("closed port = %+v", down)
 	}
@@ -115,5 +115,43 @@ func TestCleanSource(t *testing.T) {
 		if got := cleanSource(in); got != want {
 			t.Errorf("cleanSource(%q) = %q, want %q", in, got, want)
 		}
+	}
+}
+
+func TestApacheVhosts(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "conf"), 0o755)
+	os.MkdirAll(filepath.Join(dir, "conf.d"), 0o755)
+	os.WriteFile(filepath.Join(dir, "conf", "httpd.conf"), []byte("ServerRoot \""+dir+"\"\nListen 80\nIncludeOptional conf.d/*.conf\n"), 0o644)
+	os.WriteFile(filepath.Join(dir, "conf.d", "ssl.conf"), []byte(`
+<VirtualHost _default_:443>
+    SSLEngine on
+    SSLCertificateFile /etc/pki/tls/certs/localhost.crt
+</VirtualHost>
+<IfModule mod_ssl.c>
+<VirtualHost *:443>
+    ServerName www.example.it:443
+    ServerAlias example.it \
+        shop.example.it
+    SSLEngine on
+    SSLCertificateFile /etc/letsencrypt/live/example.it/cert.pem
+</VirtualHost>
+</IfModule>
+<VirtualHost *:80>
+    ServerName plain.it
+</VirtualHost>
+`), 0o644)
+	p := &apacheParser{root: dir, seen: map[string]bool{}}
+	p.file(filepath.Join(dir, "conf", "httpd.conf"))
+	if len(p.errs) > 0 {
+		t.Fatal(p.errs)
+	}
+	if len(p.servers) != 1 {
+		t.Fatalf("servers = %+v", p.servers)
+	}
+	s := p.servers[0]
+	if !slices.Equal(s.names, []string{"www.example.it", "example.it", "shop.example.it"}) || s.addrs[0] != "127.0.0.1:443" ||
+		certbotLineage(s.cert) != "example.it" || s.server != "Apache" {
+		t.Errorf("server = %+v", s)
 	}
 }
