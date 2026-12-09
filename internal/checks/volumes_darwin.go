@@ -33,7 +33,12 @@ func (v *Volumes) Collect() ([]report.Volume, error) {
 			Source:  cleanSource(unix.ByteSliceToString(st.Mntfromname[:])),
 			Mounted: true,
 		}
-		vol.Total, vol.Free, vol.Responding = v.probe(vol.Mount)
+		vol.Total, vol.Free, vol.Responding, vol.Unchecked = v.probe(vol.Mount)
+		if vol.Unchecked {
+			// Sizes as last known by the kernel.
+			bs := uint64(st.Bsize)
+			vol.Total, vol.Free = uint64(st.Blocks)*bs, uint64(st.Bavail)*bs
+		}
 		list = append(list, vol)
 	}
 	return list, nil

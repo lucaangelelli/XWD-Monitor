@@ -53,7 +53,7 @@ func (v *Volumes) Collect() ([]report.Volume, error) {
 
 	for i := range list {
 		if list[i].Mounted {
-			list[i].Total, list[i].Free, list[i].Responding = v.probe(list[i].Mount)
+			list[i].Total, list[i].Free, list[i].Responding, list[i].Unchecked = v.probe(list[i].Mount)
 		}
 	}
 	return list, nil

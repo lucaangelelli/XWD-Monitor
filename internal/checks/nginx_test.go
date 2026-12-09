@@ -155,3 +155,28 @@ func TestApacheVhosts(t *testing.T) {
 		t.Errorf("server = %+v", s)
 	}
 }
+
+func TestProbeDenied(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("root ignores permissions")
+	}
+	dir := t.TempDir()
+	inner := filepath.Join(dir, "private", "share")
+	if err := os.MkdirAll(inner, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, "private"), 0); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(filepath.Join(dir, "private"), 0o755) })
+	var v Volumes
+	if _, _, ok, denied := v.probe(inner); !ok || !denied {
+		t.Errorf("ok %v denied %v", ok, denied)
+	}
+	if _, _, ok, _ := v.probe(filepath.Join(dir, "missing")); ok {
+		t.Error("missing path answers")
+	}
+	if total, _, ok, denied := v.probe(dir); !ok || denied || total == 0 {
+		t.Errorf("plain dir: total %d ok %v denied %v", total, ok, denied)
+	}
+}

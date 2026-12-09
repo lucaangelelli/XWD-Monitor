@@ -2,6 +2,7 @@ package hub
 
 import (
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -161,5 +162,19 @@ func TestOutsideOff(t *testing.T) {
 	ms, _ := h.machineSettings(m.ID)
 	if !ms.NoOutside {
 		t.Error("setting not read")
+	}
+}
+
+func TestURLAlertAfterRestart(t *testing.T) {
+	h, m, rec := testHub(t)
+	now := time.Now().UTC()
+	fail := func() map[string]*urlResult { return map[string]*urlResult{"a.it": {Error: "connessione rifiutata"}} }
+	h.saveURLs(m, fail(), now)
+	h.saveURLs(m, fail(), now)
+	h.checks = nil // the hub restarts: results from outside are lost
+	h.checksOnce = sync.Once{}
+	h.saveURLs(m, fail(), now)
+	if openKinds(t, h, m)[kindURLs] != Critical || len(rec.events) != 1 {
+		t.Errorf("alerts %v, events %+v", openKinds(t, h, m), rec.events)
 	}
 }

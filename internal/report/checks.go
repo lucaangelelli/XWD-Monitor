@@ -25,6 +25,9 @@ type Volume struct {
 	Declared   bool   `json:"declared"`
 	Mounted    bool   `json:"mounted"`
 	Responding bool   `json:"responding"` // statfs answered in time (a stale s3fs/SMB mount hangs)
+	// Unchecked: the agent may not reach the mount point (e.g. a share inside a user's home on
+	// macOS), so Responding only means it is mounted. Since 0.8.3.
+	Unchecked bool   `json:"unchecked,omitempty"`
 	Total      uint64 `json:"total,omitempty"`
 	Free       uint64 `json:"free,omitempty"`
 }

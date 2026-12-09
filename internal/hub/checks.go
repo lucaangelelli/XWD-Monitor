@@ -473,10 +473,17 @@ func (h *Hub) saveURLs(m *Machine, results map[string]*urlResult, now time.Time)
 	st.mu.Unlock()
 
 	var down []string
+	failing := false
 	for name, r := range results {
 		if r.Fails >= urlFails {
 			down = append(down, name)
 		}
+		failing = failing || !r.OK
+	}
+	// First round after the hub started (results are only in memory): a failure cannot reach
+	// urlFails yet, so an open alert stays as it is instead of being resolved and raised again.
+	if prev == nil && failing && len(down) == 0 {
+		return
 	}
 	sort.Strings(down)
 	switch len(down) {
@@ -563,6 +570,8 @@ func (h *Hub) checksFor(m *Machine, r *report.Report) *checksView {
 				state = "non montato"
 			case !vol.Responding:
 				state = "non risponde"
+			case vol.Unchecked:
+				state = "montato (l'agent non può entrare nella cartella: risposta non verificata)"
 			}
 			v.Volumes = append(v.Volumes, checkItem{Name: vol.Mount, OK: vol.Mounted && vol.Responding, State: state, Detail: detail,
 				Watched: true, Ignored: slices.Contains(ms.IgnoreVolumes, vol.Mount), Total: vol.Total, Free: vol.Free})
