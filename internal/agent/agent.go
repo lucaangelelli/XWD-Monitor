@@ -18,8 +18,10 @@ import (
 	"syscall"
 	"time"
 
+	"xwdmonitor/internal/checks"
 	"xwdmonitor/internal/metrics"
 	"xwdmonitor/internal/pin"
+	"xwdmonitor/internal/report"
 	"xwdmonitor/internal/sites"
 	"xwdmonitor/internal/update"
 )
@@ -75,8 +77,9 @@ func Main(args []string, version string) error {
 
 	scanner := sites.NewScanner()
 	var settings sites.Settings
+	collector := &checks.Collector{}
 	if *once {
-		if err := send(client, cfg, version); err != nil {
+		if err := send(client, cfg, version, collector); err != nil {
 			return err
 		}
 		_, err := syncSites(client, cfg, scanner, version, settings)
@@ -92,7 +95,7 @@ func Main(args []string, version string) error {
 	failing := false
 	for tick := 0; ; tick++ {
 		// Si scrive nel log solo quando cambia lo stato, per non riempirlo a ogni minuto.
-		err := send(client, cfg, version)
+		err := send(client, cfg, version, collector)
 		if err == nil && tick%sitesEvery == 0 {
 			var set *sites.Settings
 			if set, err = syncSites(client, cfg, scanner, version, settings); err == nil {
@@ -118,8 +121,10 @@ func Main(args []string, version string) error {
 
 // send invia il report. Se dall'app è stato chiesto "Aggiorna ora", l'hub lo dice nella risposta
 // e l'agent crea il file di richiesta: l'aggiornamento lo fa il servizio di root che lo guarda.
-func send(client *http.Client, cfg *Config, version string) error {
-	data, err := post(client, cfg, "report", metrics.Collect(version))
+func send(client *http.Client, cfg *Config, version string, collector *checks.Collector) error {
+	r := metrics.Collect(version)
+	collector.Add(r)
+	data, err := post(client, cfg, "report", r)
 	if err != nil || len(bytes.TrimSpace(data)) == 0 {
 		return err
 	}
@@ -139,14 +144,23 @@ func send(client *http.Client, cfg *Config, version string) error {
 // syncSites legge e invia le installazioni web. Se l'hub risponde con impostazioni diverse da
 // quelle usate (al primo invio, o dopo una modifica dall'app) rilegge e invia di nuovo subito.
 func syncSites(client *http.Client, cfg *Config, scanner *sites.Scanner, version string, used sites.Settings) (*sites.Settings, error) {
-	set, err := sendSites(client, cfg, scanner.Scan(version, used))
+	set, err := sendSites(client, cfg, scanSites(scanner, version, used))
 	if errors.Is(err, errNotFound) {
 		return &used, nil // hub più vecchio della 0.6: non riceve le installazioni web
 	}
 	if err != nil || set.Equal(used) {
 		return set, err
 	}
-	return sendSites(client, cfg, scanner.Scan(version, *set))
+	return sendSites(client, cfg, scanSites(scanner, version, *set))
+}
+
+// scanSites reads the web installations and the certificates served by nginx.
+func scanSites(scanner *sites.Scanner, version string, set sites.Settings) *report.Sites {
+	s := scanner.Scan(version, set)
+	certs, errs := checks.Certs()
+	s.Certs = certs
+	s.Errors = append(s.Errors, errs...)
+	return s
 }
 
 // sendSites invia lo stato delle installazioni web; l'hub risponde con le impostazioni scelte
@@ -205,7 +219,7 @@ func PrintSites(args []string, version string) error {
 	fs.Parse(args)
 	enc := json.NewEncoder(os.Stdout)
 	enc.SetIndent("", "  ")
-	return enc.Encode(sites.NewScanner().Scan(version, sites.Settings{Root: *root}))
+	return enc.Encode(scanSites(sites.NewScanner(), version, sites.Settings{Root: *root}))
 }
 
 // Enroll registra la macchina sull'hub con il codice di registrazione e stampa il token che

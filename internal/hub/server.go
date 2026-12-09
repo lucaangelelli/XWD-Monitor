@@ -85,6 +85,7 @@ func (h *Hub) handleReport(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 	}
 	h.evaluate(m, &rep, now)
+	h.evaluateChecks(m, &rep, now)
 }
 
 // handleRequestUpdate segna la richiesta "Aggiorna ora": parte al prossimo report (entro un minuto).
@@ -135,6 +136,8 @@ type machineView struct {
 	// Aggiornamento dell'agent: ultima versione firmata su GitHub e richiesta in attesa.
 	LatestAgent     string `json:"latest_agent,omitempty"`
 	UpdateRequested bool   `json:"update_requested"`
+	// Since 0.8: services, volumes and certificates with what is watched.
+	Checks *checksView `json:"checks,omitempty"`
 }
 
 func viewAlerts(list []Alert) []alertView {
@@ -159,10 +162,16 @@ func (h *Hub) view(m *Machine) (machineView, error) {
 			v.Status = "warning"
 		}
 	}
+	var rep *report.Report
 	if m.LastReport != nil {
 		raw := json.RawMessage(m.LastReport)
 		v.Report = &raw
+		var r report.Report
+		if json.Unmarshal(m.LastReport, &r) == nil {
+			rep = &r
+		}
 	}
+	v.Checks = h.checksFor(m, rep)
 	return v, nil
 }
 

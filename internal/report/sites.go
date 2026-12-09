@@ -13,6 +13,7 @@ type Sites struct {
 	RootDetected bool      `json:"root_detected"` // trovata dall'agent, non impostata dall'app
 	BackupRoots  []string  `json:"backup_roots"`  // MASTER_BKPROOT trovati nelle installazioni
 	Hosts        []Site    `json:"hosts"`
+	Certs        []Cert    `json:"certs,omitempty"` // since 0.8: certificates served by nginx
 	Errors       []string  `json:"errors,omitempty"`
 }
 

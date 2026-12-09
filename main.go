@@ -8,6 +8,7 @@ import (
 	"os"
 
 	"xwdmonitor/internal/agent"
+	"xwdmonitor/internal/checks"
 	"xwdmonitor/internal/hub"
 	"xwdmonitor/internal/metrics"
 	"xwdmonitor/internal/update"
@@ -43,7 +44,9 @@ func main() {
 	case "report":
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
-		err = enc.Encode(metrics.Collect(version))
+		r := metrics.Collect(version)
+		(&checks.Collector{}).Add(r)
+		err = enc.Encode(r)
 	case "update":
 		err = update.Main(os.Args[2:], version)
 	case "sign":

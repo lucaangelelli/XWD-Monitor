@@ -17,6 +17,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"text/tabwriter"
@@ -31,6 +32,9 @@ type Hub struct {
 	notify Notifier
 	apns   *apnsNotifier // nil se le push non sono configurate
 	latest atomic.Value  // string: ultima versione firmata di xwdmonitor su GitHub
+
+	checks     *checksState // stack checks (checks.go), created on first use
+	checksOnce sync.Once
 }
 
 func (h *Hub) latestAgent() string {
@@ -231,6 +235,7 @@ func run(cfg *Config, version string) error {
 	}
 	go h.watch(ctx)
 	go h.watchReleases(ctx)
+	go h.watchURLs(ctx)
 
 	srv := &http.Server{
 		Addr:              cfg.Listen,

@@ -67,6 +67,13 @@ CREATE TABLE IF NOT EXISTS settings_log (
 	old        TEXT,
 	new        TEXT
 );
+CREATE TABLE IF NOT EXISTS learned (
+	machine_id INTEGER NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+	kind       TEXT NOT NULL,
+	name       TEXT NOT NULL,
+	first      INTEGER NOT NULL,
+	PRIMARY KEY (machine_id, kind, name)
+);
 CREATE TABLE IF NOT EXISTS devices (
 	token       TEXT PRIMARY KEY,
 	user_id     INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -495,5 +502,33 @@ func (s *Store) SettingsLog(machineID int64, limit int) ([]SettingChange, error)
 // SetUpdateRequested segna (o toglie) la richiesta "Aggiorna ora" per la macchina.
 func (s *Store) SetUpdateRequested(machineID int64, on bool) error {
 	_, err := s.db.Exec(`UPDATE machines SET update_requested = ? WHERE id = ?`, on, machineID)
+	return err
+}
+
+// Learned are the services and volumes the hub has seen running or mounted on a machine
+// (kind "service" or "volume"): from then on they are expected.
+func (s *Store) Learned(machineID int64) (map[string]map[string]bool, error) {
+	rows, err := s.db.Query(`SELECT kind, name FROM learned WHERE machine_id = ?`, machineID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	list := map[string]map[string]bool{}
+	for rows.Next() {
+		var kind, name string
+		if err := rows.Scan(&kind, &name); err != nil {
+			return nil, err
+		}
+		if list[kind] == nil {
+			list[kind] = map[string]bool{}
+		}
+		list[kind][name] = true
+	}
+	return list, rows.Err()
+}
+
+func (s *Store) Learn(machineID int64, kind, name string, now time.Time) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO learned (machine_id, kind, name, first) VALUES (?, ?, ?, ?)`,
+		machineID, kind, name, now.Unix())
 	return err
 }

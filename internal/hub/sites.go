@@ -32,6 +32,10 @@ var settingDefs = map[string]settingDef{
 	"root":                {"machine", "", absPath},
 	"monitor":             {"host", "1", oneOf("0", "1")},
 	"logs_read":           {"host", "", timestamp}, // errori di CodeIgniter letti fino a quest'ora
+	// Since 0.8, scope "item": Host holds a service, a mount point or a domain; "0" = not watched.
+	"service_monitor": {"item", "1", oneOf("0", "1")},
+	"volume_monitor":  {"item", "1", oneOf("0", "1")},
+	"domain_monitor":  {"item", "1", oneOf("0", "1")},
 }
 
 func intBetween(lo, hi int) func(string) error {
@@ -77,6 +81,10 @@ type machineSettings struct {
 	MaintenanceMinutes int                  `json:"maintenance_minutes"`
 	LiveUpdateDays     int                  `json:"liveupdate_days"` // giro di master e manager più vecchio di così
 	LogsRead           map[string]time.Time `json:"logs_read"`       // host → errori letti fino a quest'ora
+	// Services, volumes and domains the user chose not to watch.
+	IgnoreServices []string `json:"ignore_services"`
+	IgnoreVolumes  []string `json:"ignore_volumes"`
+	IgnoreDomains  []string `json:"ignore_domains"`
 }
 
 func (h *Hub) machineSettings(machineID int64) (*machineSettings, error) {
@@ -84,7 +92,8 @@ func (h *Hub) machineSettings(machineID int64) (*machineSettings, error) {
 	if err != nil {
 		return nil, err
 	}
-	ms := &machineSettings{Ignore: []string{}, LogsRead: map[string]time.Time{}}
+	ms := &machineSettings{Ignore: []string{}, LogsRead: map[string]time.Time{},
+		IgnoreServices: []string{}, IgnoreVolumes: []string{}, IgnoreDomains: []string{}}
 	ms.BackupHours, _ = strconv.Atoi(settingDefs["backup_hours"].def)
 	ms.MaintenanceMinutes, _ = strconv.Atoi(settingDefs["maintenance_minutes"].def)
 	ms.LiveUpdateDays, _ = strconv.Atoi(settingDefs["liveupdate_days"].def)
@@ -105,6 +114,18 @@ func (h *Hub) machineSettings(machineID int64) (*machineSettings, error) {
 		case "logs_read":
 			if t, err := time.Parse(time.RFC3339, v.Value); err == nil {
 				ms.LogsRead[v.Host] = t
+			}
+		case "service_monitor", "volume_monitor", "domain_monitor":
+			if v.Value != "0" {
+				break
+			}
+			switch v.Key {
+			case "service_monitor":
+				ms.IgnoreServices = append(ms.IgnoreServices, v.Host)
+			case "volume_monitor":
+				ms.IgnoreVolumes = append(ms.IgnoreVolumes, v.Host)
+			default:
+				ms.IgnoreDomains = append(ms.IgnoreDomains, v.Host)
 			}
 		}
 	}
@@ -143,6 +164,9 @@ func (h *Hub) handleSites(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]any{"root": ms.Root, "ignore": ms.Ignore})
+	if len(s.Certs) > 0 {
+		h.setCerts(m, s.Certs)
+	}
 	h.evaluateSites(m, &s, ms, now)
 }
 
@@ -229,6 +253,11 @@ func (h *Hub) handleSetSetting(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "host non valido", http.StatusBadRequest)
 			return
 		}
+	case "item":
+		if req.Host == "" || len(req.Host) > 255 || strings.ContainsFunc(req.Host, func(r rune) bool { return r < ' ' }) {
+			http.Error(w, "nome non valido", http.StatusBadRequest)
+			return
+		}
 	}
 	var m *Machine
 	if def.scope != "general" {
@@ -267,6 +296,17 @@ func (h *Hub) handleSetSetting(w http.ResponseWriter, r *http.Request) {
 		// Errori segnati come letti: l'avviso si chiude subito se non ce ne sono di nuovi.
 		if req.Key == "logs_read" && m != nil {
 			h.reevaluateSites(m)
+		}
+		// A service, volume or domain no longer watched loses its alerts at once, silently.
+		if m != nil && req.Value != nil {
+			switch req.Key {
+			case "service_monitor":
+				h.quietAlert(m, kindService+req.Host, time.Now().UTC())
+			case "volume_monitor":
+				h.quietAlert(m, kindVolume+req.Host, time.Now().UTC())
+			case "domain_monitor":
+				h.reevaluateSites(m)
+			}
 		}
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -374,6 +414,7 @@ func (h *Hub) evaluateSites(m *Machine, s *report.Sites, ms *machineSettings, no
 		}
 	}
 	h.quietSiteAlerts(m, func(host string) bool { return !watched[host] }, now)
+	h.evaluateCerts(m, s.Certs, ms, now)
 }
 
 // unread conta gli errori di un giorno arrivati dopo read: i gruppi visti di nuovo dopo

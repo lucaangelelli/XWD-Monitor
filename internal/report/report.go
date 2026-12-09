@@ -11,7 +11,10 @@ type Report struct {
 	CPU    CPU       `json:"cpu"`
 	Memory Memory    `json:"memory"`
 	Disks  []Disk    `json:"disks"`
-	Errors []string  `json:"errors,omitempty"` // metriche che non è stato possibile leggere
+	// Since 0.8: stack services and network volumes (checks.go).
+	Services []Service `json:"services,omitempty"`
+	Volumes  []Volume  `json:"volumes,omitempty"`
+	Errors   []string  `json:"errors,omitempty"` // metriche che non è stato possibile leggere
 }
 
 type Host struct {
