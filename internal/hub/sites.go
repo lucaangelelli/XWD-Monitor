@@ -36,6 +36,9 @@ var settingDefs = map[string]settingDef{
 	"service_monitor": {"item", "1", oneOf("0", "1")},
 	"volume_monitor":  {"item", "1", oneOf("0", "1")},
 	"domain_monitor":  {"item", "1", oneOf("0", "1")},
+	// Since 0.8.2: "0" = the hub does not open the machine's sites from outside (e.g. sites
+	// reachable only through a VPN). Certificates are still checked by the agent.
+	"outside_check": {"machine", "1", oneOf("0", "1")},
 }
 
 func intBetween(lo, hi int) func(string) error {
@@ -85,6 +88,7 @@ type machineSettings struct {
 	IgnoreServices []string `json:"ignore_services"`
 	IgnoreVolumes  []string `json:"ignore_volumes"`
 	IgnoreDomains  []string `json:"ignore_domains"`
+	NoOutside      bool     `json:"no_outside"` // sites not opened from outside
 }
 
 func (h *Hub) machineSettings(machineID int64) (*machineSettings, error) {
@@ -107,6 +111,8 @@ func (h *Hub) machineSettings(machineID int64) (*machineSettings, error) {
 			ms.LiveUpdateDays, _ = strconv.Atoi(v.Value)
 		case "root":
 			ms.Root = v.Value
+		case "outside_check":
+			ms.NoOutside = v.Value == "0"
 		case "monitor":
 			if v.Value == "0" {
 				ms.Ignore = append(ms.Ignore, v.Host)
@@ -306,6 +312,8 @@ func (h *Hub) handleSetSetting(w http.ResponseWriter, r *http.Request) {
 				h.quietAlert(m, kindVolume+req.Host, time.Now().UTC())
 			case "domain_monitor":
 				h.reevaluateSites(m)
+			case "outside_check":
+				h.dropURLs(m, time.Now().UTC())
 			}
 		}
 	}

@@ -137,3 +137,29 @@ func TestURLAlert(t *testing.T) {
 		t.Errorf("alerts %v, events %+v", openKinds(t, h, m), rec.events)
 	}
 }
+
+func TestOutsideOff(t *testing.T) {
+	h, m, rec := testHub(t)
+	now := time.Now().UTC()
+	down := map[string]*urlResult{"vpn.it": {Error: "connessione rifiutata"}}
+	h.saveURLs(m, down, now)
+	h.saveURLs(m, map[string]*urlResult{"vpn.it": {Error: "connessione rifiutata", Fails: 1}}, now)
+	if openKinds(t, h, m)[kindURLs] != Critical {
+		t.Fatal("no alert to close")
+	}
+	off := "0"
+	if _, err := h.store.SetSetting("test", Setting{MachineID: m.ID, Key: "outside_check"}, &off); err != nil {
+		t.Fatal(err)
+	}
+	h.checkURLs(t.Context())
+	if len(openKinds(t, h, m)) != 0 || len(rec.events) != 1 {
+		t.Errorf("alerts %v, events %+v", openKinds(t, h, m), rec.events)
+	}
+	if h.state().urls[m.ID] != nil {
+		t.Error("results from outside kept")
+	}
+	ms, _ := h.machineSettings(m.ID)
+	if !ms.NoOutside {
+		t.Error("setting not read")
+	}
+}

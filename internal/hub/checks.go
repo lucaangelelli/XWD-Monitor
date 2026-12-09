@@ -372,6 +372,10 @@ func (h *Hub) checkURLs(ctx context.Context) {
 		if err != nil {
 			continue
 		}
+		if ms.NoOutside {
+			h.dropURLs(m, time.Now().UTC())
+			continue
+		}
 		targets := map[string]string{} // name → URL
 		for _, c := range h.certsOf(m.ID) {
 			if slices.Contains(ms.IgnoreDomains, c.Name) {
@@ -489,6 +493,15 @@ func (h *Hub) saveURLs(m *Machine, results map[string]*urlResult, now time.Time)
 	}
 }
 
+// dropURLs forgets the checks from outside of a machine and closes their alert without a notification.
+func (h *Hub) dropURLs(m *Machine, now time.Time) {
+	st := h.state()
+	st.mu.Lock()
+	delete(st.urls, m.ID)
+	st.mu.Unlock()
+	h.quietAlert(m, kindURLs, now)
+}
+
 // MARK: view for the app
 
 type checkItem struct {
@@ -512,6 +525,7 @@ type checksView struct {
 	Services []checkItem  `json:"services"`
 	Volumes  []checkItem  `json:"volumes"`
 	Domains  []domainItem `json:"domains"`
+	Outside  bool         `json:"outside"` // the hub opens the sites from outside
 }
 
 // checksFor builds the checks of a machine for the app: what the agent sent, what is watched and
@@ -526,7 +540,7 @@ func (h *Hub) checksFor(m *Machine, r *report.Report) *checksView {
 		return nil
 	}
 	learned, _ := h.store.Learned(m.ID)
-	v := &checksView{Services: []checkItem{}, Volumes: []checkItem{}, Domains: []domainItem{}}
+	v := &checksView{Services: []checkItem{}, Volumes: []checkItem{}, Domains: []domainItem{}, Outside: !ms.NoOutside}
 	if r != nil {
 		seen := map[string]bool{}
 		for _, s := range r.Services {
