@@ -46,6 +46,7 @@ func Certs() ([]report.Cert, []string) {
 	}
 
 	renewals := map[string]renewal{}
+	files := loadCertFiles()
 	list := make([]report.Cert, len(jobs))
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, 8)
@@ -64,6 +65,9 @@ func Certs() ([]report.Cert, []string) {
 		}(&list[i], j.addr, j.server)
 	}
 	wg.Wait()
+	for i, j := range jobs {
+		markNotLoaded(&list[i], files, j.file)
+	}
 	sort.Slice(list, func(a, b int) bool { return list[a].Name < list[b].Name })
 	return list, errs
 }
@@ -98,6 +102,17 @@ func served(c *report.Cert, addr, server string) {
 	if err := leaf.VerifyHostname(c.Name); err != nil {
 		c.Error = "il certificato servito non comprende " + c.Name
 	}
+}
+
+// markNotLoaded sets FileNotAfter when the configured file holds a newer certificate than the
+// one served: it was renewed but the web server was not reloaded.
+func markNotLoaded(c *report.Cert, files map[string]CertFile, path string) {
+	f, ok := files[path]
+	if !ok || c.NotAfter == nil || f.Serial == c.Serial || !f.NotAfter.After(*c.NotAfter) {
+		return
+	}
+	t := f.NotAfter
+	c.FileNotAfter = &t
 }
 
 // certbotLineage returns NAME for /etc/letsencrypt/live/NAME/fullchain.pem.

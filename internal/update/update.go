@@ -27,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"xwdmonitor/internal/checks"
 )
 
 const (
@@ -133,6 +134,10 @@ func Main(args []string, version string) error {
 	}
 	// La richiesta dell'app vale una volta sola, comunque vada.
 	os.Remove(RequestFile())
+	// Runs as root every hour anyway: refresh the certificate files summary the agent cannot read itself.
+	if err := checks.WriteCertFiles(); err != nil {
+		log.Printf("certificate files: %v", err)
+	}
 
 	r, err := Latest()
 	if err != nil {

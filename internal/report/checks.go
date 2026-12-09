@@ -28,8 +28,8 @@ type Volume struct {
 	// Unchecked: the agent may not reach the mount point (e.g. a share inside a user's home on
 	// macOS), so Responding only means it is mounted. Since 0.8.3.
 	Unchecked bool   `json:"unchecked,omitempty"`
-	Total      uint64 `json:"total,omitempty"`
-	Free       uint64 `json:"free,omitempty"`
+	Total     uint64 `json:"total,omitempty"`
+	Free      uint64 `json:"free,omitempty"`
 }
 
 // Cert is the certificate that the local nginx serves for one server_name, read by connecting
@@ -44,5 +44,8 @@ type Cert struct {
 	Issuer        string     `json:"issuer,omitempty"`
 	Serial        string     `json:"serial,omitempty"` // groups the names of the same certificate
 	NotAfter      *time.Time `json:"not_after,omitempty"`
-	Error         string     `json:"error,omitempty"` // nginx did not answer, or the certificate does not cover the name
+	// FileNotAfter is the expiry of the certificate in the configured file, when it is newer
+	// than the served one: renewed, but the web server was not reloaded.
+	FileNotAfter *time.Time `json:"file_not_after,omitempty"`
+	Error        string     `json:"error,omitempty"` // nginx did not answer, or the certificate does not cover the name
 }

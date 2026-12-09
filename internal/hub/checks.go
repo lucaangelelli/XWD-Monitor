@@ -302,9 +302,9 @@ func (h *Hub) evaluateCerts(m *Machine, certs []report.Cert, ms *machineSettings
 		case left <= 0:
 			h.setAlert(m, kind, Critical, fmt.Sprintf("Certificato di %s scaduto il %s", who, date), now)
 		case days < certCriticalDays:
-			h.setAlert(m, kind, Critical, fmt.Sprintf("Certificato di %s scade il %s (tra %s): il rinnovo automatico non funziona", who, date, daysText(days)), now)
+			h.setAlert(m, kind, Critical, fmt.Sprintf("Certificato di %s scade il %s (tra %s): %s", who, date, daysText(days), certCause(c)), now)
 		case days < certWarningDays:
-			h.setAlert(m, kind, Warning, fmt.Sprintf("Certificato di %s scade il %s (tra %s): il rinnovo automatico non funziona", who, date, daysText(days)), now)
+			h.setAlert(m, kind, Warning, fmt.Sprintf("Certificato di %s scade il %s (tra %s): %s", who, date, daysText(days), certCause(c)), now)
 		default:
 			h.clearAlert(m, kind, fmt.Sprintf("Certificato di %s rinnovato, scade il %s", who, date), now)
 		}
@@ -319,6 +319,15 @@ func (h *Hub) evaluateCerts(m *Machine, certs []report.Cert, ms *machineSettings
 			h.quietAlert(m, a.Kind, now)
 		}
 	}
+}
+
+// certCause says why a certificate is close to expiry: the agent knows a newer one is on disk
+// when "xwdmonitor update" could read the configured file.
+func certCause(c report.Cert) string {
+	if c.FileNotAfter != nil && c.FileNotAfter.After(*c.NotAfter) {
+		return fmt.Sprintf("è già rinnovato (scade il %s) ma il server web non è stato ricaricato", c.FileNotAfter.In(time.Local).Format("02/01/2006"))
+	}
+	return "il rinnovo automatico non funziona"
 }
 
 func daysText(d int) string {

@@ -21,6 +21,7 @@ const usage = `uso: xwdmonitor <comando>
 
 comandi:
   agent [-config file] [-once]   invia lo stato della macchina all'hub
+  certfiles                      scrive le scadenze dei file dei certificati per l'agent (come root; lo fa anche update)
   enroll -hub … -key … -name …   registra la macchina sull'hub (lo usa l'installer)
   hub <comando>                  hub centrale (xwdmonitor hub help)
   report                         stampa lo stato della macchina senza inviarlo
@@ -47,6 +48,13 @@ func main() {
 		r := metrics.Collect(version)
 		(&checks.Collector{}).Add(r)
 		err = enc.Encode(r)
+	case "certfiles":
+		if err = checks.WriteCertFiles(); err == nil {
+			var data []byte
+			if data, err = os.ReadFile(checks.CertFilesPath()); err == nil {
+				fmt.Println(string(data))
+			}
+		}
 	case "update":
 		err = update.Main(os.Args[2:], version)
 	case "sign":

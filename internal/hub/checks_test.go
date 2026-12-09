@@ -2,6 +2,7 @@ package hub
 
 import (
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -109,6 +110,15 @@ func TestCerts(t *testing.T) {
 			t.Errorf("%s = %v, want %v", k, kinds[k], l)
 		}
 	}
+	if a, _ := h.store.OpenAlerts(m.ID); !strings.Contains(alertText(a, "cert:b.it"), "rinnovo automatico non funziona") {
+		t.Errorf("cause = %q", alertText(a, "cert:b.it"))
+	}
+	// Renewed on disk, web server not reloaded: same alert, other cause.
+	certs[1].FileNotAfter = at(85)
+	h.evaluateCerts(m, certs, ms, now)
+	if a, _ := h.store.OpenAlerts(m.ID); !strings.Contains(alertText(a, "cert:b.it"), "non è stato ricaricato") {
+		t.Errorf("not loaded = %q", alertText(a, "cert:b.it"))
+	}
 	// Renewed: alerts closed. Empty list: nothing changes.
 	certs[1].NotAfter, certs[2].NotAfter, certs[3].NotAfter = at(90), at(90), at(90)
 	certs[4].Error = ""
@@ -177,4 +187,13 @@ func TestURLAlertAfterRestart(t *testing.T) {
 	if openKinds(t, h, m)[kindURLs] != Critical || len(rec.events) != 1 {
 		t.Errorf("alerts %v, events %+v", openKinds(t, h, m), rec.events)
 	}
+}
+
+func alertText(open []Alert, kind string) string {
+	for _, a := range open {
+		if a.Kind == kind {
+			return a.Message
+		}
+	}
+	return ""
 }
